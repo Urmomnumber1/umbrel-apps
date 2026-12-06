@@ -2,10 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
   <title>SourTube</title>
   <style>
     :root { color-scheme: dark; }
+    html { -webkit-text-size-adjust: 100%; }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1115; color: #eef0f4; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     main { width: min(92vw, 460px); display: grid; gap: 16px; }
@@ -14,7 +16,7 @@
     .dot::after { content: ""; border-left: 12px solid #14161c; border-top: 8px solid transparent; border-bottom: 8px solid transparent; margin-left: 3px; }
     p { margin: 0; color: #9aa3b2; }
     label { font-weight: 600; }
-    input { width: 100%; height: 44px; padding: 0 14px; margin-top: 6px; border-radius: 12px; border: 1px solid #2b303c; background: #181b22; color: inherit; font: inherit; }
+    input { width: 100%; height: 44px; padding: 0 14px; margin-top: 6px; border-radius: 12px; border: 1px solid #2b303c; background: #181b22; color: inherit; font: inherit; font-size: 16px; }
     input:focus-visible, button:focus-visible { outline: 2px solid #d4f03c; outline-offset: 2px; }
     button { height: 44px; border: 0; border-radius: 22px; background: #d4f03c; color: #1a2000; font: inherit; font-weight: 700; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: default; }
@@ -24,16 +26,31 @@
 <body>
   <main>
     <h1><span class="dot" aria-hidden="true"></span>SourTube</h1>
-    <p>SourTube plays videos through the SourTube server on your Umbrel. Nothing is downloaded or stored: the video is streamed straight to this window.</p>
+    <p>SourTube plays videos through the SourTube server on your Umbrel. Nothing is downloaded or stored: the video is streamed straight to this screen.</p>
     <form id="form">
       <label for="address">Address of your SourTube server</label>
-      <input id="address" type="text" placeholder="umbrel.local:3418" spellcheck="false" autocomplete="off" autofocus>
+      <input id="address" type="text" inputmode="url" placeholder="umbrel.local:3418" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" autofocus>
     </form>
     <button id="go" form="form" type="submit">Connect</button>
     <p id="error" role="alert"></p>
     <p>It is the address you would type in a browser to open SourTube on your Umbrel, for example <b>umbrel.local:3418</b> or your Umbrel's IP address followed by <b>:3418</b>.</p>
   </main>
   <script>
+    // The same screen is used by the computer app, the iPhone app and the Android / TV app.
+    // Each of them offers its own way to hand over the address; all answer with { ok, error }.
+    function connect(value) {
+      if (window.sourtube) return window.sourtube.connect(value);
+      const ios = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sourtube;
+      if (ios || window.SourTubeAndroid) {
+        // The phone and TV apps load the server when it answers, and call back only when it does not.
+        return new Promise((done) => {
+          window.sourtubeConnected = done;
+          if (ios) ios.postMessage({ connect: value }); else window.SourTubeAndroid.connect(value);
+        });
+      }
+      return Promise.resolve({ ok: false, error: 'This page only works inside the SourTube app.' });
+    }
+
     const q = new URLSearchParams(location.search);
     const address = document.getElementById('address');
     const error = document.getElementById('error');
@@ -45,12 +62,19 @@
       go.disabled = true;
       go.textContent = 'Connecting…';
       error.textContent = '';
-      const r = await window.sourtube.connect(address.value || address.placeholder);
-      if (!r.ok) {
-        error.textContent = r.error;
+      let r;
+      try { r = await connect(address.value || address.placeholder); } catch (err) { r = { ok: false, error: String((err && err.message) || err) }; }
+      if (!r || !r.ok) {
+        error.textContent = (r && r.error) || 'Could not connect.';
         go.disabled = false;
         go.textContent = 'Connect';
+        if (document.activeElement === document.body) go.focus();
       }
+    });
+    // A TV remote: down goes to the button, up goes back to the address.
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' && document.activeElement !== go) { e.preventDefault(); go.focus(); }
+      else if (e.key === 'ArrowUp' && document.activeElement === go) { e.preventDefault(); address.focus(); }
     });
   </script>
 </body>

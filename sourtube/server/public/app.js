@@ -75,6 +75,36 @@ const store = {
   },
 };
 
+// The SourTube apps (computer, iPhone, Android / TV) each offer the page a way to show their
+// "which server?" screen again. In a plain browser there is none.
+const shell = {
+  desktop: window.sourtube?.changeServer ? window.sourtube : null,
+  ios: window.webkit?.messageHandlers?.sourtube || null,
+  android: window.SourTubeAndroid || null,
+};
+const changeServer = shell.desktop ? () => shell.desktop.changeServer()
+  : shell.ios ? () => shell.ios.postMessage({ changeServer: true })
+  : shell.android ? () => shell.android.changeServer()
+  : null;
+
+// TV remote mode: everything is reached with the arrow buttons and OK, and videos fill the screen.
+// On by itself in the TV app and in TV browsers; Settings can turn it on or off for this device.
+const TV = store.get('tv', null) ?? (!!shell.android?.isTv?.() || /\b(TV|Tizen|Web0S|WebOS|BRAVIA|HbbTV|CrKey|AFT[A-Z0-9]+)\b/.test(navigator.userAgent));
+document.documentElement.classList.toggle('tv', TV);
+
+// Play, pause, fast-forward and rewind buttons (a TV remote, a keyboard's media keys). The page that
+// is playing something says what they do.
+let mediaKeys = null;
+window.sourtubeMediaKey = (name) => { mediaKeys?.(name); };
+
+const clock = (secs) => {
+  if (!Number.isFinite(secs)) return '';
+  const s = Math.max(0, Math.floor(secs));
+  const m = Math.floor(s / 60) % 60;
+  const hrs = Math.floor(s / 3600);
+  return (hrs ? hrs + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s % 60).padStart(2, '0');
+};
+
 const fmtViews = (v) => (v && /^[\d.,]+\s?[KMB]?$/i.test(v) ? v + ' views' : v || '');
 
 function img(src, cls, alt = '') {
@@ -230,9 +260,14 @@ async function feedView(ctx, title, path, opts) {
 // ---------- the player ----------
 
 // Connects a <video> to a stream from /api/stream. Returns { destroy, levels, setHeight }.
+// iPhone, iPad and Safari play HLS by themselves, which is also what lets them send the video to an
+// Apple TV with AirPlay and show it picture-in-picture. Every other browser gets hls.js.
+const APPLE_HLS = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android|Edg\//.test(navigator.userAgent)
+  && !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
+
 function attachStream(video, stream, { onLevels, onFatal } = {}) {
   let hls = null;
-  if (stream.type === 'hls' && window.Hls && Hls.isSupported()) {
+  if (stream.type === 'hls' && !APPLE_HLS && window.Hls && Hls.isSupported()) {
     hls = new Hls({ maxBufferLength: 30, capLevelToPlayerSize: false });
     let recovered = 0;
     hls.on(Hls.Events.MANIFEST_PARSED, () => onLevels?.(heights()));
@@ -244,7 +279,7 @@ function attachStream(video, stream, { onLevels, onFatal } = {}) {
     hls.loadSource(stream.url);
     hls.attachMedia(video);
   } else {
-    // Safari plays HLS by itself; a plain file plays everywhere.
+    // Apple devices play HLS by themselves; a plain file plays everywhere.
     video.src = stream.url;
     video.addEventListener('error', () => onFatal?.('network'), { once: true });
   }
@@ -303,6 +338,13 @@ async function viewWatch(ctx, id, query) {
   const main = h('div', { class: 'watch-main' }, stage, info);
   const aside = h('aside', { class: 'watch-side' });
   view.replaceChildren(h('div', { class: 'watch' }, main, aside));
+  if (TV) {
+    // On a TV the video fills the screen and holds the remote: left and right jump, OK pauses,
+    // down goes to the title, the buttons and the next videos.
+    document.body.classList.add('tv-watch');
+    video.tabIndex = 0;
+    video.focus({ preventScroll: true });
+  }
 
   const stageMsg = (node) => stage.querySelector('.stage-msg').replaceChildren(...(node ? [node] : []));
   let player = null;
@@ -374,18 +416,35 @@ async function viewWatch(ctx, id, query) {
   });
   video.addEventListener('volumechange', () => store.set('volume', video.muted ? 0 : video.volume));
 
+  const toggle = () => { video.paused ? video.play().catch(() => {}) : video.pause(); };
+  const jump = (by) => {
+    video.currentTime = Math.max(0, Math.min(video.currentTime + by, (video.duration || Infinity) - 1));
+    if (TV) toast(clock(video.currentTime) + (Number.isFinite(video.duration) ? ' / ' + clock(video.duration) : ''));
+  };
+  mediaKeys = (name) => {
+    if (name === 'playpause') toggle();
+    else if (name === 'play') video.play().catch(() => {});
+    else if (name === 'pause') video.pause();
+    else if (name === 'forward') jump(10);
+    else if (name === 'rewind') jump(-10);
+  };
   const keys = (e) => {
     if (e.target.closest('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'k' || (k === ' ' && e.target !== video)) { e.preventDefault(); video.paused ? video.play() : video.pause(); }
-    else if (k === 'j') video.currentTime -= 10;
-    else if (k === 'l') video.currentTime += 10;
+    const remoteOnVideo = TV && (document.activeElement === video || document.activeElement === document.body);
+    if (remoteOnVideo && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); jump(k === 'arrowleft' ? -10 : 10); }
+    else if (remoteOnVideo && k === 'enter') { e.preventDefault(); toggle(); }
+    else if (k === 'k' || (k === ' ' && e.target !== video)) { e.preventDefault(); toggle(); }
+    else if (k === 'j') jump(-10);
+    else if (k === 'l') jump(10);
     else if (k === 'm') video.muted = !video.muted;
     else if (k === 'f') (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen?.());
   };
   document.addEventListener('keydown', keys);
   ctx.onLeave(() => {
     document.removeEventListener('keydown', keys);
+    document.body.classList.remove('tv-watch');
+    mediaKeys = null;
     player?.destroy();
     document.title = 'SourTube';
   });
@@ -503,6 +562,7 @@ async function viewShorts(ctx, startId) {
 
   ctx.onLeave(() => {
     document.body.classList.remove('in-shorts');
+    mediaKeys = null;
     player?.destroy();
     io.disconnect();
     document.removeEventListener('keydown', keys);
@@ -514,12 +574,7 @@ async function viewShorts(ctx, startId) {
 
   const muteBtn = () => {
     const b = h('button', { class: 'round', type: 'button', 'aria-label': 'Sound on or off' }, icon(video.muted ? ICONS.mute : ICONS.sound));
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      video.muted = !video.muted;
-      store.set('shortsMuted', video.muted);
-      scroller.querySelectorAll('.round.sound').forEach((x) => x.replaceChildren(icon(video.muted ? ICONS.mute : ICONS.sound)));
-    });
+    b.addEventListener('click', (e) => { e.stopPropagation(); sound(); });
     b.classList.add('sound');
     return b;
   };
@@ -626,14 +681,32 @@ async function viewShorts(ctx, startId) {
   }
 
   const step = (d) => scroller.querySelector(`.short[data-i="${active + d}"]`)?.scrollIntoView({ behavior: 'smooth' });
+  const toggle = () => { video.paused ? video.play().catch(() => {}) : video.pause(); };
+  const sound = () => {
+    video.muted = !video.muted;
+    store.set('shortsMuted', video.muted);
+    scroller.querySelectorAll('.round.sound').forEach((x) => x.replaceChildren(icon(video.muted ? ICONS.mute : ICONS.sound)));
+  };
+  mediaKeys = (name) => {
+    if (name === 'playpause') toggle();
+    else if (name === 'play') video.play().catch(() => {});
+    else if (name === 'pause') video.pause();
+    else if (name === 'forward' || name === 'next') step(1);
+    else if (name === 'rewind' || name === 'previous') step(-1);
+  };
   const keys = (e) => {
     if (e.target.closest('input, textarea, select')) return;
+    // With a TV remote the Shorts only react while they hold the remote (not while it is on the side menu).
+    const remote = TV && (scroller.contains(document.activeElement) || document.activeElement === document.body);
+    if (TV && !remote) return;
     if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); step(-1); }
-    else if (e.key === ' ') { e.preventDefault(); video.paused ? video.play().catch(() => {}) : video.pause(); }
-    else if (e.key === 'm') video.muted = !video.muted;
+    else if (e.key === ' ' || (remote && e.key === 'Enter')) { e.preventDefault(); toggle(); }
+    else if (e.key === 'm') sound();
+    else if (remote && e.key === 'ArrowRight') { e.preventDefault(); sound(); toast(video.muted ? 'Sound off' : 'Sound on'); }
   };
   document.addEventListener('keydown', keys);
+  if (TV) scroller.focus({ preventScroll: true });
 
   try {
     const first = await api('/api/shorts' + (startId ? '?start=' + startId : ''));
@@ -753,6 +826,9 @@ function viewSettings(ctx) {
     const region = h('input', { type: 'text', maxlength: '2', size: '4', value: S.settings.region || '', placeholder: 'US', 'aria-label': 'Country code' });
     region.addEventListener('change', async () => { try { S = await api('/api/settings', 'POST', { region: region.value }); toast('Saved'); } catch (e) { toast(e.message); } });
 
+    const tvBox = h('input', { type: 'checkbox', checked: TV });
+    tvBox.addEventListener('change', () => { store.set('tv', tvBox.checked); location.reload(); });
+
     const y = S.ytdlp || {};
     const upd = h('button', { class: 'btn', type: 'button', text: 'Check for update now' });
     upd.addEventListener('click', async () => {
@@ -792,6 +868,11 @@ function viewSettings(ctx) {
         y.lastError && h('p', { class: 'meta warn', text: y.lastError }),
         h('p', { class: 'meta', text: 'YouTube changes often. The app updates yt-dlp by itself twice a day; use this if videos suddenly stop playing.' }),
         upd),
+      h('section', { class: 'panel' },
+        h('h2', { text: 'This device' }),
+        h('label', { class: 'setting' }, tvBox, h('span', {}, h('strong', { text: 'TV remote mode' }), h('span', { class: 'meta', text: 'Move around with the arrow buttons and OK of a remote, and play videos across the whole screen. It turns on by itself in the TV app.' }))),
+        changeServer && h('p', { class: 'meta', text: 'This app is connected to the SourTube server at ' + location.host + '.' }),
+        changeServer && h('button', { class: 'btn', type: 'button', text: 'Connect to a different server', onclick: changeServer })),
       h('p', { class: 'meta center', text: 'SourTube ' + S.version + ' · not affiliated with YouTube or Google' })));
   };
   paint();
@@ -861,6 +942,85 @@ document.getElementById('q').addEventListener('input', (e) => {
       document.getElementById('suggestions').replaceChildren(...list.map((s) => h('option', { value: s })));
     } catch { /* suggestions are optional */ }
   }, 200);
+});
+
+// ---------- TV remotes: moving around with the arrow buttons ----------
+
+function reachable(el) {
+  if (el.disabled || el.getAttribute('tabindex') === '-1' || el.closest('[hidden], [aria-hidden="true"]')) return false;
+  // A card's picture, title and channel name all lead to the same places; one stop per card is enough.
+  if (el.matches('.card a.title, .card a.chan')) return false;
+  // Inside Shorts the remote swipes; it does not walk through the buttons of every Short.
+  if (el.closest('.shorts') && !el.matches('.shorts')) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+function focusOn(el) {
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function moveFocus(dir) {
+  const all = [...document.querySelectorAll('a[href], button, input, select, textarea, video.player, [tabindex="0"]')].filter(reachable);
+  const cur = document.activeElement;
+  if (!cur || cur === document.body || !all.includes(cur)) {
+    const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
+    focusOn(all.find((el) => view.contains(el) && onScreen(el)) || all[0]);
+    return;
+  }
+  const a = cur.getBoundingClientRect();
+  let best = null;
+  let bestScore = Infinity;
+  for (const el of all) {
+    if (el === cur || cur.contains(el)) continue;
+    const b = el.getBoundingClientRect();
+    let gap; let ahead; let aside;
+    if (dir === 'right') { gap = b.left - a.right; ahead = b.left > a.left && b.right > a.right + 1; }
+    else if (dir === 'left') { gap = a.left - b.right; ahead = b.right < a.right && b.left < a.left - 1; }
+    else if (dir === 'down') { gap = b.top - a.bottom; ahead = b.top > a.top && b.bottom > a.bottom + 1; }
+    else { gap = a.top - b.bottom; ahead = b.bottom < a.bottom && b.top < a.top - 1; }
+    if (!ahead) continue;
+    // How far it is off to the side: nothing when the two overlap in that direction.
+    if (dir === 'left' || dir === 'right') aside = Math.max(0, b.top - a.bottom, a.top - b.bottom);
+    else aside = Math.max(0, b.left - a.right, a.left - b.right);
+    if (aside > 0 && gap < 0) continue; // off to the side and not clearly beyond: not "in that direction"
+    const centres = dir === 'left' || dir === 'right'
+      ? Math.abs((a.top + a.bottom) - (b.top + b.bottom)) : Math.abs((a.left + a.right) - (b.left + b.right));
+    const score = Math.max(0, gap) + aside * 4 + centres * 0.01;
+    if (score < bestScore) { best = el; bestScore = score; }
+  }
+  if (best) focusOn(best);
+  else if (dir === 'down') scrollBy(0, innerHeight * 0.5); // nothing below yet: scrolling loads more
+  else if (dir === 'up') scrollBy(0, -innerHeight * 0.5);
+}
+
+const MEDIA_KEYS = { MediaPlayPause: 'playpause', MediaPlay: 'play', MediaPause: 'pause', MediaStop: 'pause', MediaFastForward: 'forward', MediaRewind: 'rewind', MediaTrackNext: 'next', MediaTrackPrevious: 'previous' };
+const ARROWS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+
+// On `window`, so a page that has its own use for a button (the player, Shorts) gets it first.
+window.addEventListener('keydown', (e) => {
+  if (MEDIA_KEYS[e.key]) {
+    if (mediaKeys) { e.preventDefault(); mediaKeys(MEDIA_KEYS[e.key]); }
+    return;
+  }
+  if (!TV || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target instanceof Element ? e.target : document.body;
+  const typing = t.matches('textarea, input:not([type="checkbox"]):not([type="file"])');
+  const dir = ARROWS[e.key];
+  if (dir) {
+    if (typing && (dir === 'left' || dir === 'right')) return; // moves the cursor in the text
+    e.preventDefault();
+    moveFocus(dir);
+  } else if (e.key === 'Enter' && t.matches('input[type="checkbox"]')) {
+    e.preventDefault();
+    t.click();
+  } else if (!shell.android && (e.key === 'GoBack' || e.key === 'BrowserBack' || (e.key === 'Escape' && !document.fullscreenElement) || (e.key === 'Backspace' && !typing))) {
+    // The back button of a TV browser's remote. (The Android app handles its own back button.)
+    e.preventDefault();
+    if (typing) t.blur(); else history.back();
+  }
 });
 
 addEventListener('hashchange', route);

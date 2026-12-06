@@ -12,10 +12,12 @@ Not affiliated with YouTube or Google. An unofficial player is against YouTube's
 ## The parts
 
 ```
-SourTube app (computer)        SourTube on a phone (home-screen app)
-        │                                   │
-        └──────────────┬────────────────────┘
-                       ▼
+ computer         iPhone / iPad      Android phone      TV (Android TV, Google TV,
+ (Windows, Mac,   app                or tablet app      Fire TV app; Apple TV by
+  Linux app)                                             AirPlay; any TV browser)
+     │                 │                  │                      │
+     └─────────────────┴────────┬─────────┴──────────────────────┘
+                                ▼
         SourTube Server (runs on your Umbrel)
            ├─ browsing: youtubei.js ──► YouTube's own app API (feeds, search, Shorts, likes, subscribe)
            ├─ streams:  yt-dlp ───────► the address of the video's HLS stream (never the video itself)
@@ -25,19 +27,23 @@ SourTube app (computer)        SourTube on a phone (home-screen app)
 | Folder | What it is |
 | --- | --- |
 | [`desktop/`](desktop) | The SourTube app for Windows, macOS and Linux (Electron). A window onto your server; it asks for the server's address once. |
+| [`android/`](android) | The SourTube app for Android phones and tablets, and for TVs: Android TV, Google TV and Fire TV (one `.apk`, about 50 KB, no libraries). |
+| [`ios/`](ios) | The SourTube app for iPhone and iPad (Swift, built with XcodeGen like Sour Player TV). |
 | [`server/`](server) | SourTube Server: the streaming engine and the interface (Node). Runs on the Umbrel as a Docker container. |
 | [`tests/`](tests) | Offline tests for the server. |
 | [`umbrel-store/`](umbrel-store) | The files that list SourTube Server in the community app store. |
 
 Phones and TVs cannot fetch YouTube streams by themselves, which is why the engine lives on the Umbrel and every
-device connects to it. Your YouTube sign-in is also set up there once, for all devices.
+device connects to it. Your YouTube sign-in is also set up there once, for all devices. Every app is the same thing:
+a window that asks once for the server's address (the connect screen in `desktop/connect.html` is shared by all
+of them) and then shows the server's interface. Settings → This device → **Connect to a different server** changes it.
 
 ## How "streaming, not downloading" is kept
 
 - yt-dlp is only ever run with `-J` (describe the video). It returns stream addresses; it is never asked to download.
 - The relay pipes each piece of video from Google to the app as it arrives. There are no temporary files.
-- Every relayed response is marked `no-store`, so browsers do not keep it either, and the desktop app runs with its
-  disk cache switched off.
+- Every relayed response is marked `no-store`, so browsers and the phone and TV apps do not keep it either, and the
+  desktop app runs with its disk cache switched off. The apps themselves store one thing: the server's address.
 - The data folder holds only settings, your saved sign-in, and yt-dlp itself (a few MB). A test checks this.
 
 ## Installing
@@ -61,10 +67,42 @@ If Umbrel asks for its password inside the window, enter it once.
 The builds are not signed with paid developer certificates (the same as Sour Player), so Windows and macOS warn on
 first launch.
 
-### 3. On a phone
+### 3. On an Android phone or tablet
 
-Open `http://umbrel.local:3418` in the phone's browser and choose **Add to Home Screen**. SourTube then opens
-full-screen from its own icon.
+The **SourTube Android and TV build** workflow builds `SourTube-android-<version>.apk`. Download it from the
+workflow run's Artifacts onto the phone, open it and allow the install ("install unknown apps"). On first start,
+type your Umbrel's address.
+
+Without a signing key in the repository the `.apk` is signed with a throwaway key: it installs and works, but to
+install a newer build you first have to remove the old app. To avoid that, add the secrets `SOUR_KEYSTORE`
+(a `.p12` key store, base64) and `SOUR_KEYSTORE_PASSWORD` to this repository (key alias `sour`, the same ones Sour
+Player uses).
+
+### 4. On an iPhone or iPad
+
+The **SourTube iPhone and iPad build** workflow builds an unsigned `SourTube-ios-<version>.ipa`. Install it with
+AltStore or SideStore, which sign it with your own Apple ID (the same way as Sour Player). The first time you
+connect, iOS asks whether SourTube may find devices on your local network: allow it, then tap Connect again.
+
+The video player's own buttons give you full screen, picture-in-picture and AirPlay.
+
+### 5. On a TV
+
+- **Android TV, Google TV, Fire TV**: install the same `.apk` as for Android phones (for example with the
+  "Downloader" app, or `adb install`). It appears on the TV's home screen and turns on **TV remote mode** by itself:
+  the arrow buttons move around, OK opens, Back goes back. While a video plays, left and right jump 10 seconds
+  and OK pauses; down shows the title, the buttons and the next videos. In Shorts, up and down change the Short,
+  OK pauses and right turns the sound on or off.
+- **Apple TV**: play a video in the iPhone or iPad app (or in Safari on a Mac) and use the AirPlay button of the
+  player. There is no separate Apple TV app: Apple TV cannot show web pages, so it would have to be a second,
+  fully native app, and putting it on an Apple TV needs a Mac or a paid Apple developer account.
+- **Any other smart TV with a browser** (Samsung, LG, a games console): open `http://umbrel.local:3418` in it.
+  TV remote mode turns on by itself on most of them; otherwise switch it on under Settings → This device.
+
+### Without installing anything
+
+Open `http://umbrel.local:3418` in any browser. On a phone, **Add to Home Screen** makes it open full-screen from
+its own icon.
 
 ## Signing in to YouTube
 
@@ -105,7 +143,17 @@ npm install
 npm start                              # then connect it to localhost:8000
 npm test
 npm run package                        # installers for the system you are on, in dist/
+
+# Android / TV app (needs a JDK 17+ and the Android SDK; ANDROID_HOME points at it)
+cd android
+./gradlew testReleaseUnitTest lintRelease assembleRelease   # app/build/outputs/apk/release/app-release.apk
+
+# iPhone / iPad app (on a Mac with Xcode)
+cd ios
+brew install xcodegen && xcodegen generate && open SourTube.xcodeproj
 ```
+
+TV remote mode can be tried in any desktop browser: turn it on under Settings → This device and use the arrow keys.
 
 | Server variable | Meaning |
 | --- | --- |
@@ -116,7 +164,8 @@ npm run package                        # installers for the system you are on, i
 | `ST_YTDLP`, `ST_EXTRA_STREAM_HOSTS` | For tests and development only: a stand-in for yt-dlp, and extra hosts the relay may fetch from. |
 
 To release a new server version, change `server/VERSION`, and the `version`/`image` lines in the store's two files.
-For the app, change `version` in `desktop/package.json`.
+The Android and iPhone apps take their version from `server/VERSION` too; for the computer app, change `version`
+in `desktop/package.json`.
 
 ## Caveats
 
@@ -130,4 +179,5 @@ For the app, change `version` in `desktop/package.json`.
   player. Shorts are not added to history.
 - **Away from home** the app only works if the device can reach the Umbrel (for example over Tailscale).
 - Cookies expire or get replaced by Google from time to time; then you sign in again.
-- No casting, no subtitles picker and no live chat in this version.
+- No Chromecast, no subtitles picker and no live chat in this version. AirPlay works from Apple devices only.
+- The phone and TV apps reach the server over plain `http` on your home network (or Tailscale), like a browser would.

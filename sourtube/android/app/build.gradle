@@ -1,0 +1,67 @@
+// SourTube for Android phones, tablets, Android TV / Google TV and Fire TV: one small app with no
+// libraries in it, just a window onto the SourTube server.
+plugins {
+    id 'com.android.application'
+}
+
+def appVersion = file('../../server/VERSION').text.trim()
+// SOURTUBE_BUILD: a number that goes up with every build that is handed out (the workflow passes its run number).
+def buildNumber = (System.getenv('SOURTUBE_BUILD') ?: '1') as Integer
+// A real signing key, when the build has one (see README). Without it the release build is signed with
+// the throwaway debug key, which installs fine but cannot update an app signed with a different key.
+def keystore = System.getenv('SOURTUBE_KEYSTORE_FILE')
+
+android {
+    namespace 'com.urmomnumber1.sourtube'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.urmomnumber1.sourtube'
+        minSdk 24
+        targetSdk 35
+        versionCode buildNumber
+        versionName appVersion
+    }
+
+    signingConfigs {
+        release {
+            if (keystore) {
+                storeFile file(keystore)
+                storeType 'pkcs12'
+                storePassword System.getenv('SOURTUBE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('SOURTUBE_KEY_ALIAS') ?: 'sour'
+                keyPassword System.getenv('SOURTUBE_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // The connect screen is the same file the computer app uses.
+    sourceSets.main.assets.srcDirs += layout.buildDirectory.dir('shared-assets')
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+    }
+}
+
+def copyConnectPage = tasks.register('copyConnectPage', Copy) {
+    from '../../desktop/connect.html'
+    into layout.buildDirectory.dir('shared-assets')
+}
+tasks.named('preBuild') { dependsOn copyConnectPage }
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

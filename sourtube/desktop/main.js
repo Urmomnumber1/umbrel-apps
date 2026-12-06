@@ -90,6 +90,8 @@ ipcMain.handle('connect', async (event, address) => {
   return { ok: true };
 });
 
+ipcMain.on('change-server', () => { if (win) showConnect(); });
+
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const template = [

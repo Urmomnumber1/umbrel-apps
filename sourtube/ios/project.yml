@@ -1,0 +1,56 @@
+# SourTube for iPhone and iPad. Made into an Xcode project with XcodeGen in the cloud build
+# (.github/workflows/sourtube-ios.yml). The app is a window onto your SourTube server, which runs on
+# your Umbrel and streams the videos; nothing that is watched is saved on the phone.
+name: SourTube
+options:
+  bundleIdPrefix: com.urmomnumber1
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  SourTube:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Resources
+      # the connect screen is the same file the computer app and the Android app use
+      - path: ../desktop/connect.html
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: SourTube
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        # audio: lets a video keep its sound in picture-in-picture and over AirPlay
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: SourTube connects to the SourTube server on your Umbrel, on your home network.
+        # plain http to the server (an IP like 192.168.1.20:3418, a Tailscale 100.x address, or umbrel.local).
+        # Not NSAllowsLocalNetworking: with it, iOS ignores NSAllowsArbitraryLoads and blocks IP addresses.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInWebContent: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Main
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.urmomnumber1.sourtube
+        PRODUCT_NAME: SourTube
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
