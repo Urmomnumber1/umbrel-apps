@@ -1,0 +1,34 @@
+manifestVersion: 1
+id: anjalo-quiet-tube
+category: media
+name: Quiet Tube
+version: "0.1.0"
+tagline: YouTube and Shorts without the ads
+description: >-
+  A private YouTube player that runs on your Umbrel. Search, watch videos and swipe through Shorts
+  with no ads before, during or around them, and with sponsor reads inside videos skipped automatically.
+
+
+  Sign in with your YouTube account (by pasting the cookies of a browser session in Settings) to get your own
+  home feed, subscriptions, history, playlists, likes and Watch later. Search and Shorts also work without signing in.
+
+
+  Videos are fetched by your Umbrel and passed on to your browser, so it works on phones, tablets and TVs
+  without installing anything on them. The app keeps its video engine (yt-dlp) up to date by itself.
+
+
+  Not affiliated with YouTube or Google. Using an unofficial player is against YouTube's terms of service.
+releaseNotes: "First version: home feed, subscriptions, search, channels, playlists, comments, a Shorts swiper, sponsor skipping, and sign-in with browser cookies."
+developer: Anjalo
+website: https://github.com/Urmomnumber1/umbrel-apps
+dependencies: []
+repo: https://github.com/Urmomnumber1/umbrel-apps
+support: https://github.com/Urmomnumber1/hermes-umbrel-store/issues
+port: 3418
+icon: https://raw.githubusercontent.com/Urmomnumber1/hermes-umbrel-store/main/anjalo-quiet-tube/icon.png
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+submitter: Anjalo
+submission: ""

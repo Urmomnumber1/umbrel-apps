@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 dev-data/
 .venv/
+node_modules/
+quiet-tube/app/data/

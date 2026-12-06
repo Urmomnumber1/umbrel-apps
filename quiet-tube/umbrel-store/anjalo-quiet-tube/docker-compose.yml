@@ -1,0 +1,18 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      # <app-id>_<service>_1
+      APP_HOST: anjalo-quiet-tube_web_1
+      APP_PORT: 8000
+
+  web:
+    # Built by GitHub Actions in https://github.com/Urmomnumber1/umbrel-apps (source code)
+    image: ghcr.io/urmomnumber1/quiet-tube:0.1.0
+    user: "0:0" # entrypoint fixes /data ownership, then runs the app as uid 1000
+    restart: on-failure
+    stop_grace_period: 10s
+    volumes:
+      # Settings, the saved YouTube sign-in, and the self-updated copy of yt-dlp
+      - ${APP_DATA_DIR}/data:/data
