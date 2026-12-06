@@ -1,0 +1,49 @@
+appId: com.urmomnumber1.sourtube
+productName: SourTube
+executableName: sourtube
+artifactName: SourTube-${os}-${arch}.${ext}
+directories:
+  buildResources: build
+  output: dist
+files:
+  - main.js
+  - preload.js
+  - connect.html
+  - lib/**
+  - package.json
+electronLanguages:
+  - en-US
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+  icon: build/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: ${productName}
+  createDesktopShortcut: always
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  icon: build/icon.png
+  category: public.app-category.video
+  # Not signed with an Apple developer certificate ("-" is an ad-hoc signature), the same as Sour Player.
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  notarize: false
+  extendInfo:
+    NSLocalNetworkUsageDescription: SourTube connects to the SourTube server on your home network.
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: AudioVideo;Video;Player
+  icon: build/icon.png
+  maintainer: Anjalo

@@ -3,4 +3,4 @@ __pycache__/
 dev-data/
 .venv/
 node_modules/
-quiet-tube/app/data/
+sourtube/server/data/

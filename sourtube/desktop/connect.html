@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>SourTube</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1115; color: #eef0f4; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { width: min(92vw, 460px); display: grid; gap: 16px; }
+    h1 { margin: 0; font-size: 26px; display: flex; align-items: center; gap: 12px; }
+    .dot { width: 34px; height: 34px; border-radius: 50%; background: #d4f03c; display: grid; place-items: center; }
+    .dot::after { content: ""; border-left: 12px solid #14161c; border-top: 8px solid transparent; border-bottom: 8px solid transparent; margin-left: 3px; }
+    p { margin: 0; color: #9aa3b2; }
+    label { font-weight: 600; }
+    input { width: 100%; height: 44px; padding: 0 14px; margin-top: 6px; border-radius: 12px; border: 1px solid #2b303c; background: #181b22; color: inherit; font: inherit; }
+    input:focus-visible, button:focus-visible { outline: 2px solid #d4f03c; outline-offset: 2px; }
+    button { height: 44px; border: 0; border-radius: 22px; background: #d4f03c; color: #1a2000; font: inherit; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    #error { color: #ff8a8a; min-height: 1.5em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><span class="dot" aria-hidden="true"></span>SourTube</h1>
+    <p>SourTube plays videos through the SourTube server on your Umbrel. Nothing is downloaded or stored: the video is streamed straight to this window.</p>
+    <form id="form">
+      <label for="address">Address of your SourTube server</label>
+      <input id="address" type="text" placeholder="umbrel.local:3418" spellcheck="false" autocomplete="off" autofocus>
+    </form>
+    <button id="go" form="form" type="submit">Connect</button>
+    <p id="error" role="alert"></p>
+    <p>It is the address you would type in a browser to open SourTube on your Umbrel, for example <b>umbrel.local:3418</b> or your Umbrel's IP address followed by <b>:3418</b>.</p>
+  </main>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const address = document.getElementById('address');
+    const error = document.getElementById('error');
+    const go = document.getElementById('go');
+    address.value = (q.get('current') || '').replace(/^http:\/\//, '');
+    error.textContent = q.get('error') || '';
+    document.getElementById('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      go.disabled = true;
+      go.textContent = 'Connecting…';
+      error.textContent = '';
+      const r = await window.sourtube.connect(address.value || address.placeholder);
+      if (!r.ok) {
+        error.textContent = r.error;
+        go.disabled = false;
+        go.textContent = 'Connect';
+      }
+    });
+  </script>
+</body>
+</html>
