@@ -20,7 +20,10 @@
     input:focus-visible, button:focus-visible { outline: 2px solid #d4f03c; outline-offset: 2px; }
     button { height: 44px; border: 0; border-radius: 22px; background: #d4f03c; color: #1a2000; font: inherit; font-weight: 700; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: default; }
+    button.second { background: #222631; color: inherit; border: 1px solid #2b303c; }
     #error { color: #ff8a8a; min-height: 1.5em; }
+    #local { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid #2b303c; }
+    #local[hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -34,6 +37,10 @@
     <button id="go" form="form" type="submit">Connect</button>
     <p id="error" role="alert"></p>
     <p>It is the address you would type in a browser to open SourTube on your Umbrel, for example <b>umbrel.local:3418</b> or your Umbrel's IP address followed by <b>:3418</b>.</p>
+    <div id="local" hidden>
+      <p><b style="color:#eef0f4">No Umbrel?</b> SourTube can do everything on this computer instead. The first time, it fetches a small helper program (yt-dlp) that finds the video streams.</p>
+      <button id="here" class="second" type="button">Use this computer</button>
+    </div>
   </main>
   <script>
     // The same screen is used by the computer app, the iPhone app and the Android / TV app.
@@ -71,6 +78,23 @@
         if (document.activeElement === document.body) go.focus();
       }
     });
+    // The computer app can also be its own server.
+    const here = document.getElementById('here');
+    if (window.sourtube && window.sourtube.useThisComputer && q.get('local') === '1') {
+      document.getElementById('local').hidden = false;
+      here.addEventListener('click', async () => {
+        here.disabled = go.disabled = true;
+        here.textContent = 'Starting…';
+        error.textContent = '';
+        let r;
+        try { r = await window.sourtube.useThisComputer(); } catch (err) { r = { ok: false, error: String((err && err.message) || err) }; }
+        if (!r || !r.ok) {
+          error.textContent = (r && r.error) || 'Could not start.';
+          here.disabled = go.disabled = false;
+          here.textContent = 'Use this computer';
+        }
+      });
+    }
     // A TV remote: down goes to the button, up goes back to the address.
     document.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' && document.activeElement !== go) { e.preventDefault(); go.focus(); }

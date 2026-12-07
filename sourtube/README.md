@@ -5,7 +5,10 @@ search, channels, playlists, comments, a Shorts swiper) and plays the plain vide
 mid-rolls, banners or promoted results. Sponsor reads inside videos are skipped too.
 
 **Nothing is downloaded.** Video is streamed: it passes from YouTube through the SourTube server to the screen and
-is never written to a file, on the Umbrel or on the device.
+is never written to a file, on the server or on the device.
+
+The server is one program that runs in either of two places: on an **Umbrel** (for every device in the house, always
+on), or **inside the computer app** itself, for people without an Umbrel.
 
 Not affiliated with YouTube or Google. An unofficial player is against YouTube's terms of service; see [Caveats](#caveats).
 
@@ -18,7 +21,7 @@ Not affiliated with YouTube or Google. An unofficial player is against YouTube's
      │                 │                  │                      │
      └─────────────────┴────────┬─────────┴──────────────────────┘
                                 ▼
-        SourTube Server (runs on your Umbrel)
+        SourTube Server (on your Umbrel, or inside the computer app)
            ├─ browsing: youtubei.js ──► YouTube's own app API (feeds, search, Shorts, likes, subscribe)
            ├─ streams:  yt-dlp ───────► the address of the video's HLS stream (never the video itself)
            └─ relay:    /api/px/… ────► Google's video servers, piped straight to the app
@@ -26,14 +29,14 @@ Not affiliated with YouTube or Google. An unofficial player is against YouTube's
 
 | Folder | What it is |
 | --- | --- |
-| [`desktop/`](desktop) | The SourTube app for Windows, macOS and Linux (Electron). A window onto your server; it asks for the server's address once. |
+| [`desktop/`](desktop) | The SourTube app for Windows, macOS and Linux (Electron). A window onto a server: one you give the address of, or the copy of the server packed inside the app (**Use this computer**). |
 | [`android/`](android) | The SourTube app for Android phones and tablets, and for TVs: Android TV, Google TV and Fire TV (one `.apk`, about 50 KB, no libraries). |
 | [`ios/`](ios) | The SourTube app for iPhone and iPad (Swift, built with XcodeGen like Sour Player TV). |
-| [`server/`](server) | SourTube Server: the streaming engine and the interface (Node). Runs on the Umbrel as a Docker container. |
+| [`server/`](server) | SourTube Server: the streaming engine and the interface (Node). Runs on the Umbrel as a Docker container, and is packed into the computer app. |
 | [`tests/`](tests) | Offline tests for the server. |
 | [`umbrel-store/`](umbrel-store) | The files that list SourTube Server in the community app store. |
 
-Phones and TVs cannot fetch YouTube streams by themselves, which is why the engine lives on the Umbrel and every
+Phones and TVs cannot fetch YouTube streams by themselves, which is why the engine lives on a server and every
 device connects to it. Your YouTube sign-in is also set up there once, for all devices. Every app is the same thing:
 a window that asks once for the server's address (the connect screen in `desktop/connect.html` is shared by all
 of them) and then shows the server's interface. Settings → This device → **Connect to a different server** changes it.
@@ -44,7 +47,8 @@ of them) and then shows the server's interface. Settings → This device → **C
 - The relay pipes each piece of video from Google to the app as it arrives. There are no temporary files.
 - Every relayed response is marked `no-store`, so browsers and the phone and TV apps do not keep it either, and the
   desktop app runs with its disk cache switched off. The apps themselves store one thing: the server's address.
-- The data folder holds only settings, your saved sign-in, and yt-dlp itself (a few MB). A test checks this.
+- The data folder holds only settings, your saved sign-in, and yt-dlp itself (a few MB on the Umbrel, about 40 MB as
+  the ready-made program the computer app uses). A test checks this.
 
 ## Installing
 
@@ -69,8 +73,24 @@ releases, each build workflow also keeps its result under the run's Artifacts (t
 
 ### 2. The app, on a computer
 
-Download the installer for your system (`.exe`, `.dmg`, `.AppImage` or `.deb`). On first start, type your Umbrel's address, for example `umbrel.local:3418`.
-If Umbrel asks for its password inside the window, enter it once.
+Download the installer for your system (`.exe`, `.dmg`, `.AppImage` or `.deb`). On first start, either type your
+Umbrel's address (for example `umbrel.local:3418`; if Umbrel asks for its password inside the window, enter it
+once), or choose **Use this computer**.
+
+#### Without an Umbrel: "Use this computer"
+
+The computer app contains the whole server. **Use this computer** starts it inside the app, listening only on this
+computer (`127.0.0.1:3418`), and stores its settings and your sign-in in the app's own data folder.
+
+- The first time, it downloads yt-dlp's ready-made program for your kind of computer from yt-dlp's release page
+  (about 40 MB, checked against the published SHA-256 list) and keeps it up to date the same way. That is the helper
+  that finds stream addresses, not a video.
+- Settings → This device → **Let my other devices use this computer** makes the server reachable from your home
+  network and shows the address to type into the SourTube app on a phone, tablet or TV (or into their browser). The
+  computer has to be on with SourTube open. There is no password on it, so only switch it on in a network you trust.
+- The built-in server answers only when it is opened by number (`127.0.0.1`, `192.168.…`), never by a domain name,
+  so a web page cannot reach it by pointing a name at your computer.
+- A server on an Umbrel is still the better fit for a household: it is always on, and it sits behind Umbrel's login.
 
 The builds are not signed with paid developer certificates (the same as Sour Player), so Windows and macOS warn on
 first launch.
@@ -128,8 +148,16 @@ If the feed stops loading later, YouTube has expired the cookies: sign out in Se
 
 ## Other things it does
 
-- **Self-updating engine**: YouTube changes often and yt-dlp follows within days. The server checks PyPI twice a day
-  (and after a failed video) and installs a newer yt-dlp into the data folder, switching over only once it starts.
+- **Original audio**: many videos now carry machine-translated ("auto-dubbed") voice tracks, and YouTube marks one of
+  them as the track to play. SourTube takes the translated tracks out of the stream's list of audio choices before
+  the player sees it, so the voice the video was made with plays. Settings → Playback → *Always play the original
+  audio* turns this off, and an audio-track picker then appears under the video.
+- **Playlists play in order**: **Play all** on a playlist's page (or any video opened from it) shows the list beside
+  the video and starts the next one when a video ends; Shift+N / Shift+P and the media keys skip. Mix playlists work
+  too, and keep growing as you go.
+- **Self-updating engine**: YouTube changes often and yt-dlp follows within days. The server checks twice a day
+  (and after a failed video) and installs a newer yt-dlp into the data folder, switching over only once it starts:
+  from PyPI on the Umbrel, from yt-dlp's release page in the computer app.
 - **Sponsor skipping** uses the community [SponsorBlock](https://sponsor.ajay.app) list. Only the first four
   characters of a hash of the video id are sent, so the service cannot tell which video is being watched. Can be turned off.
 - The relay only fetches addresses the server signed itself, and only on Google's video hosts.
@@ -147,9 +175,11 @@ npm test                               # offline: a pretend video host and a pre
 # desktop app
 cd desktop
 npm install
-npm start                              # then connect it to localhost:8000
+npm start                              # connect it to localhost:8000, or "Use this computer"
+                                       # (that runs ../server, so do its `npm install` first)
 npm test
 npm run package                        # installers for the system you are on, in dist/
+node scripts/selftest.js               # starts the server inside the packed app and checks it answers
 
 # Android / TV app (needs a JDK 17+ and the Android SDK; ANDROID_HOME points at it)
 cd android

@@ -52,7 +52,7 @@ async function api(path, method, body) {
   try {
     r = await fetch(path, opt);
   } catch {
-    throw Object.assign(new Error('The app on your Umbrel is not answering.'), { code: 'offline' });
+    throw Object.assign(new Error('The SourTube server is not answering.'), { code: 'offline' });
   }
   const data = await r.json().catch(() => ({ error: 'The server sent something unreadable.' }));
   if (!r.ok) throw Object.assign(new Error(data.error || 'Request failed'), { code: data.code, status: r.status });
@@ -392,7 +392,12 @@ async function viewWatch(ctx, id, query) {
 
   const start = async (fresh, at) => {
     try {
+      // The computer app fetches its video engine the first time it is used; say so while that happens.
+      if (S.ytdlp?.engine === 'binary' && !S.ytdlp.version) {
+        stageMsg(h('div', { class: 'message' }, spinner(), h('p', { text: 'Getting the video engine (yt-dlp) ready. This happens once and can take a minute.' })));
+      }
       const stream = await api(`/api/stream/${id}${fresh ? '?fresh=1' : ''}`);
+      if (S.ytdlp && !S.ytdlp.version) api('/api/state').then((s) => { S = s; }).catch(() => {});
       if (!ctx.alive()) return;
       player?.destroy();
       player = attachStream(video, stream, {
@@ -421,7 +426,7 @@ async function viewWatch(ctx, id, query) {
       stageMsg(null);
       video.play().catch(() => { /* the browser wants a tap first; the controls are there */ });
     } catch (e) {
-      if (ctx.alive()) stageMsg(message('This video cannot be played', e.message, e.code === 'bot' || e.code === 'login' ? h('a', { class: 'btn primary', href: '#/settings' }, 'Open Settings') : null));
+      if (ctx.alive()) stageMsg(message('This video cannot be played', e.message, ['bot', 'login', 'engine'].includes(e.code) ? h('a', { class: 'btn primary', href: '#/settings' }, 'Open Settings') : null));
     }
   };
   start(false);
@@ -933,6 +938,28 @@ function viewSettings(ctx) {
     const region = h('input', { type: 'text', maxlength: '2', size: '4', value: S.settings.region || '', placeholder: 'US', 'aria-label': 'Country code' });
     region.addEventListener('change', async () => { try { S = await api('/api/settings', 'POST', { region: region.value }); toast('Saved'); } catch (e) { toast(e.message); } });
 
+    // The computer app, when it is its own server ("Use this computer"), can share itself with the
+    // other devices in the house.
+    const device = h('div', { class: 'device' },
+      changeServer && h('p', { class: 'meta', text: 'This app is connected to the SourTube server at ' + location.host + '.' }),
+      changeServer && h('button', { class: 'btn', type: 'button', text: 'Connect to a different server', onclick: changeServer }));
+    const paintDevice = (i) => {
+      if (!i?.builtin || !ctx.alive()) return;
+      const share = h('input', { type: 'checkbox', checked: i.share });
+      share.addEventListener('change', async () => {
+        share.disabled = true;
+        try { paintDevice(await shell.desktop.setShare(share.checked)); } catch (e) { toast(e.message); share.disabled = false; }
+      });
+      device.replaceChildren(
+        h('p', { class: 'meta', text: 'SourTube is running on this computer. Videos go from YouTube straight to the screen; nothing is saved.' }),
+        h('label', { class: 'setting' }, share, h('span', {}, h('strong', { text: 'Let my other devices use this computer' }), h('span', { class: 'meta', text: 'Phones, tablets and TVs on your home network can then use this computer as their SourTube server, while it is on with SourTube open. Your computer may ask you to allow network access.' }))),
+        i.share && (i.addresses.length
+          ? h('p', {}, 'In the SourTube app on the other device (or in its browser), type this address: ', i.addresses.flatMap((a, n) => [n ? ' or ' : '', h('strong', { text: a })]))
+          : h('p', { class: 'meta warn', text: 'This computer does not seem to be on a network right now.' })),
+        h('button', { class: 'btn', type: 'button', text: 'Use a SourTube server instead', onclick: changeServer }));
+    };
+    shell.desktop?.info?.().then(paintDevice).catch(() => {});
+
     const tvBox = h('input', { type: 'checkbox', checked: TV });
     tvBox.addEventListener('change', () => { store.set('tv', tvBox.checked); location.reload(); });
 
@@ -962,7 +989,7 @@ function viewSettings(ctx) {
               h('li', { text: 'Close the private window without signing out, so the browser does not replace the session.' }),
               h('li', { text: 'Paste the cookies below, or choose the file.' })),
             cookies, h('div', { class: 'row' }, file, save), status,
-            h('p', { class: 'meta', text: 'These cookies give full access to your Google account. They are stored only in this app’s data folder on your Umbrel and are sent only to YouTube. Using an unofficial app is against YouTube’s terms and could get an account restricted, so a second account is the cautious choice.' }))),
+            h('p', { class: 'meta', text: 'These cookies give full access to your Google account. They are stored only in SourTube’s data folder on your own server (your Umbrel, or this computer when it runs SourTube by itself) and are sent only to YouTube. Using an unofficial app is against YouTube’s terms and could get an account restricted, so a second account is the cautious choice.' }))),
       h('section', { class: 'panel' },
         h('h2', { text: 'Playback' }),
         toggle('originalAudio', 'Always play the original audio', 'Many videos now carry AI-translated voice tracks, and YouTube likes to pick one for you. With this on, you always hear the voice the video was made with. Turn it off to choose a track yourself under the video.'),
@@ -974,16 +1001,17 @@ function viewSettings(ctx) {
         h('h2', { text: 'Video engine' }),
         h('p', { class: 'meta', text: `yt-dlp ${y.version || 'not found'}${y.latest ? ' · newest is ' + y.latest : ''}${y.checkedAt ? ' · checked ' + new Date(y.checkedAt).toLocaleString() : ''}` }),
         y.lastError && h('p', { class: 'meta warn', text: y.lastError }),
-        h('p', { class: 'meta', text: 'YouTube changes often. The app updates yt-dlp by itself twice a day; use this if videos suddenly stop playing.' }),
+        h('p', { class: 'meta', text: 'yt-dlp is the program that finds the video streams. YouTube changes often, so SourTube updates it by itself twice a day; use this if videos suddenly stop playing.' }),
         upd),
       h('section', { class: 'panel' },
         h('h2', { text: 'This device' }),
         h('label', { class: 'setting' }, tvBox, h('span', {}, h('strong', { text: 'TV remote mode' }), h('span', { class: 'meta', text: 'Move around with the arrow buttons and OK of a remote, and play videos across the whole screen. It turns on by itself in the TV app.' }))),
-        changeServer && h('p', { class: 'meta', text: 'This app is connected to the SourTube server at ' + location.host + '.' }),
-        changeServer && h('button', { class: 'btn', type: 'button', text: 'Connect to a different server', onclick: changeServer })),
+        device),
       h('p', { class: 'meta center', text: 'SourTube ' + S.version + ' · not affiliated with YouTube or Google' })));
   };
   paint();
+  // The engine's state changes by itself (an update, the first download): show what is true now.
+  api('/api/state').then((s) => { if (ctx.alive() && JSON.stringify(s.ytdlp) !== JSON.stringify(S.ytdlp)) { S = s; paint(); } else S = s; }).catch(() => {});
 }
 
 // ---------- routing ----------

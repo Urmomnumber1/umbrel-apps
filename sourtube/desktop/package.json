@@ -1,15 +1,19 @@
 {
   "name": "sourtube",
   "productName": "SourTube",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "YouTube and Shorts without ads, streamed from your own SourTube server",
+  "description": "YouTube and Shorts without ads, streamed through your own SourTube server or this computer",
   "author": "Anjalo",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test \"test/*.test.js\"",
     "package": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "hls.js": "1.7.4",
+    "youtubei.js": "18.3.0"
   },
   "devDependencies": {
     "electron": "43.7.0",

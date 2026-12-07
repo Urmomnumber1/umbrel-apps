@@ -193,6 +193,9 @@ select.pill { padding-right: 10px; }
   .stage { border-radius: 0; margin: -12px -12px 0; width: calc(100% + 24px); }
 }
 
+.device { display: grid; gap: 12px; justify-items: start; }
+.message .spinner { margin: 0 auto 12px; }
+
 /* ----- the playlist beside a video ----- */
 .queue { margin-bottom: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
 .queue-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }

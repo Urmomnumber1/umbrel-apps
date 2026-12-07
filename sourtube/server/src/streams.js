@@ -1,7 +1,13 @@
 // Finds the playable stream of a video with yt-dlp, and keeps yt-dlp itself up to date.
 // YouTube changes often; yt-dlp follows within days, so the app updates it by itself (into the data folder)
 // instead of waiting for a new app version.
+//
+// yt-dlp comes in one of two shapes:
+//  - "python" (the server image): the Python package, which ships in the image and is updated with pip;
+//  - "binary" (the computer app, ST_ENGINE=binary): yt-dlp's own ready-made program for this kind of
+//    computer, downloaded from its release page on first start. A computer has no Python to rely on.
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, COOKIES_TXT, getSettings, getAccount } from './store.js';
@@ -12,19 +18,39 @@ const CACHE_DIR = path.join(DATA_DIR, 'cache');
 const PYTHON = process.env.ST_PYTHON || 'python3';
 const MAX_PARALLEL = 3;
 
+const BINARY = process.env.ST_ENGINE === 'binary';
+const ENGINE_DIR = path.join(DATA_DIR, 'engine');
+const ENGINE_BIN = path.join(ENGINE_DIR, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+const ENGINE_INFO = path.join(ENGINE_DIR, 'engine.json');
+const ENGINE_URL = (process.env.ST_ENGINE_URL || 'https://github.com/yt-dlp/yt-dlp/releases/latest/download').replace(/\/+$/, '');
+
+// The name of yt-dlp's program for a kind of computer, as it appears on yt-dlp's release page.
+export function engineAsset(platform = process.platform, arch = process.arch) {
+  if (platform === 'win32') return arch === 'arm64' ? 'yt-dlp_arm64.exe' : arch === 'ia32' ? 'yt-dlp_x86.exe' : 'yt-dlp.exe';
+  if (platform === 'darwin') return 'yt-dlp_macos';
+  if (platform === 'linux' && (arch === 'x64' || arch === 'arm64')) return arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux';
+  return '';
+}
+
+// yt-dlp runs a little JavaScript from YouTube's player to work out stream addresses, and needs something
+// to run it with. Inside the computer app that is the app's own program, acting as plain Node.
+const IN_ELECTRON = !!process.versions.electron;
+const JS_RUNTIME = process.env.ST_JS_RUNTIME || (IN_ELECTRON ? 'node:' + process.execPath : 'node');
+
 function ytdlp(args, { timeout = 60_000 } = {}) {
   // ST_YTDLP replaces the whole command (used by the tests).
   const custom = process.env.ST_YTDLP;
-  const cmd = custom || PYTHON;
-  const full = custom ? args : ['-m', 'yt_dlp', ...args];
   const env = { ...process.env };
-  if (!custom && fs.existsSync(path.join(PKG_DIR, 'yt_dlp', '__main__.py'))) env.PYTHONPATH = PKG_DIR;
-  return run(cmd, full, { env, timeout });
+  if (IN_ELECTRON) env.ELECTRON_RUN_AS_NODE = '1';
+  if (custom) return run(custom, args, { env, timeout });
+  if (BINARY) return run(ENGINE_BIN, args, { env, timeout });
+  if (fs.existsSync(path.join(PKG_DIR, 'yt_dlp', '__main__.py'))) env.PYTHONPATH = PKG_DIR;
+  return run(PYTHON, ['-m', 'yt_dlp', ...args], { env, timeout });
 }
 
 function run(cmd, args, { env = process.env, timeout = 60_000 } = {}) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => (out += d));
@@ -67,6 +93,7 @@ export function explain(stderr) {
   if (/private video/i.test(line)) return new StreamError('login', 'This video is private.');
   if (/video unavailable|has been removed|not available/i.test(line)) return new StreamError('gone', line);
   if (/premieres in|live event will begin|is offline/i.test(line)) return new StreamError('soon', line);
+  if (/ENOENT|EACCES/.test(line)) return new StreamError('engine', 'The video engine (yt-dlp) is missing. Open Settings and press “Check for update now”.');
   if (/drm/i.test(line)) return new StreamError('drm', 'This video is DRM-protected and cannot be played here.');
   return new StreamError('failed', line.slice(0, 300));
 }
@@ -106,7 +133,8 @@ function expiry(src) {
 let cookieTurn = Promise.resolve();
 
 async function extract(id, withCookies) {
-  const args = ['-J', '--no-playlist', '--no-warnings', '--no-progress', '--js-runtimes', 'node', '--cache-dir', CACHE_DIR, '--socket-timeout', '15'];
+  await engineReady();
+  const args = ['-J', '--no-playlist', '--no-warnings', '--no-progress', '--js-runtimes', JS_RUNTIME, '--cache-dir', CACHE_DIR, '--socket-timeout', '15'];
   if (withCookies) args.push('--cookies', COOKIES_TXT);
   if (process.env.ST_YTDLP_ARGS) args.push(...process.env.ST_YTDLP_ARGS.split(' ').filter(Boolean));
   args.push('--', `https://www.youtube.com/watch?v=${id}`);
@@ -175,7 +203,7 @@ export async function resolveStream(id, { fresh = false } = {}) {
 // ---- keeping yt-dlp current ----
 
 const state = { version: '', latest: '', checkedAt: 0, updating: false, lastError: '' };
-export const ytdlpState = () => ({ ...state });
+export const ytdlpState = () => ({ ...state, engine: BINARY ? 'binary' : 'python' });
 
 const verNum = (v) => String(v || '').trim().split('.').map((n) => parseInt(n, 10) || 0);
 export function newer(a, b) {
@@ -188,46 +216,108 @@ export function newer(a, b) {
 }
 
 export async function currentVersion() {
-  const r = await ytdlp(['--version'], { timeout: 30_000 });
+  const r = await ytdlp(['--version'], { timeout: BINARY ? 120_000 : 30_000 });
   state.version = r.code === 0 ? r.out.trim() : '';
   if (r.code !== 0) state.lastError = 'yt-dlp does not start: ' + r.err.trim().split('\n').pop();
   return state.version;
 }
 
-export async function updateYtdlp({ force = false } = {}) {
-  if (state.updating || process.env.ST_YTDLP || process.env.ST_NO_UPDATE === '1') return ytdlpState();
-  state.updating = true;
-  state.lastError = '';
-  try {
-    await currentVersion();
-    const r = await fetch('https://pypi.org/pypi/yt-dlp/json', { signal: AbortSignal.timeout(20_000) });
-    if (!r.ok) throw new Error('PyPI answered ' + r.status);
-    state.latest = (await r.json()).info?.version || '';
-    state.checkedAt = Date.now();
-    if (state.latest && (force || !state.version || newer(state.latest, state.version))) {
-      const fresh = PKG_DIR + '.new';
-      fs.rmSync(fresh, { recursive: true, force: true });
-      const pip = await run(PYTHON, ['-m', 'pip', 'install', '--quiet', '--no-cache-dir', '--disable-pip-version-check', '--upgrade', '--target', fresh, 'yt-dlp[default]'], { timeout: 300_000 });
-      if (pip.code !== 0) throw new Error('pip: ' + pip.err.trim().split('\n').pop());
-      // Only switch over once the new copy has proven that it starts.
-      const check = await run(PYTHON, ['-m', 'yt_dlp', '--version'], { env: { ...process.env, PYTHONPATH: fresh }, timeout: 30_000 });
-      if (check.code !== 0) throw new Error('the downloaded yt-dlp does not start');
-      const old = PKG_DIR + '.old';
-      fs.rmSync(old, { recursive: true, force: true });
-      if (fs.existsSync(PKG_DIR)) fs.renameSync(PKG_DIR, old);
-      fs.renameSync(fresh, PKG_DIR);
-      fs.rmSync(old, { recursive: true, force: true });
-      cache.clear();
-      await currentVersion();
-      console.log('yt-dlp updated to', state.version);
-    }
-  } catch (e) {
-    state.lastError = String(e.message || e);
-    console.warn('yt-dlp update check failed:', state.lastError);
-  } finally {
-    state.updating = false;
+// ---- the ready-made program (computer app) ----
+
+async function download(url, timeout) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(timeout), redirect: 'follow' });
+  if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+// Downloads yt-dlp's program when there is none yet or its release page lists a different one.
+// The download is checked against the published SHA-256 list and must start before it replaces the old one.
+async function updateBinary(force) {
+  const asset = engineAsset();
+  if (!asset) throw new Error(`yt-dlp publishes no program for this kind of computer (${process.platform} ${process.arch})`);
+  const sums = (await download(`${ENGINE_URL}/SHA2-256SUMS`, 20_000)).toString('utf8');
+  state.checkedAt = Date.now();
+  const want = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((p) => p.length === 2 && p[1].replace(/^\*/, '') === asset)?.[0]?.toLowerCase();
+  if (!want || !/^[0-9a-f]{64}$/.test(want)) throw new Error('the list of yt-dlp downloads does not mention ' + asset);
+  let have = '';
+  try { have = JSON.parse(fs.readFileSync(ENGINE_INFO, 'utf8')).sha256; } catch { have = ''; }
+  if (!force && have === want && fs.existsSync(ENGINE_BIN) && state.version) return;
+
+  const data = await download(`${ENGINE_URL}/${asset}`, 600_000);
+  const got = crypto.createHash('sha256').update(data).digest('hex');
+  if (got !== want) throw new Error('the yt-dlp download was damaged on the way (its checksum does not match)');
+  fs.mkdirSync(ENGINE_DIR, { recursive: true });
+  const fresh = ENGINE_BIN + '.new';
+  fs.writeFileSync(fresh, data, { mode: 0o755 });
+  const check = await run(fresh, ['--version'], { timeout: 120_000 });
+  if (check.code !== 0) {
+    fs.rmSync(fresh, { force: true });
+    throw new Error('the downloaded yt-dlp does not start: ' + (check.err.trim().split('\n').pop() || 'no reason given'));
   }
-  return ytdlpState();
+  // Windows does not let go of a program that is running: wait for lookups in progress to finish.
+  for (let i = 0; running > 0 && i < 100; i++) await new Promise((r) => setTimeout(r, 300));
+  fs.rmSync(ENGINE_BIN, { force: true });
+  fs.renameSync(fresh, ENGINE_BIN);
+  fs.writeFileSync(ENGINE_INFO, JSON.stringify({ sha256: want, asset, at: Date.now() }));
+  cache.clear();
+  await currentVersion();
+  console.log('yt-dlp is now', state.version);
+}
+
+// The first start of the computer app has no yt-dlp yet: a video that is asked for meanwhile waits for it.
+let preparing = null;
+async function engineReady() {
+  if (!BINARY || process.env.ST_YTDLP || fs.existsSync(ENGINE_BIN)) return;
+  preparing ||= updateYtdlp().finally(() => { preparing = null; });
+  await preparing;
+  if (!fs.existsSync(ENGINE_BIN)) {
+    throw new StreamError('engine', 'The video engine (yt-dlp) could not be downloaded' + (state.lastError ? ': ' + state.lastError : '') + '. Check the internet connection of the computer that runs SourTube, then try again.');
+  }
+}
+
+async function updatePython(force) {
+  const r = await fetch('https://pypi.org/pypi/yt-dlp/json', { signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new Error('PyPI answered ' + r.status);
+  state.latest = (await r.json()).info?.version || '';
+  state.checkedAt = Date.now();
+  if (!(state.latest && (force || !state.version || newer(state.latest, state.version)))) return;
+  const fresh = PKG_DIR + '.new';
+  fs.rmSync(fresh, { recursive: true, force: true });
+  const pip = await run(PYTHON, ['-m', 'pip', 'install', '--quiet', '--no-cache-dir', '--disable-pip-version-check', '--upgrade', '--target', fresh, 'yt-dlp[default]'], { timeout: 300_000 });
+  if (pip.code !== 0) throw new Error('pip: ' + pip.err.trim().split('\n').pop());
+  // Only switch over once the new copy has proven that it starts.
+  const check = await run(PYTHON, ['-m', 'yt_dlp', '--version'], { env: { ...process.env, PYTHONPATH: fresh }, timeout: 30_000 });
+  if (check.code !== 0) throw new Error('the downloaded yt-dlp does not start');
+  const old = PKG_DIR + '.old';
+  fs.rmSync(old, { recursive: true, force: true });
+  if (fs.existsSync(PKG_DIR)) fs.renameSync(PKG_DIR, old);
+  fs.renameSync(fresh, PKG_DIR);
+  fs.rmSync(old, { recursive: true, force: true });
+  cache.clear();
+  await currentVersion();
+  console.log('yt-dlp updated to', state.version);
+}
+
+let updateJob = null;
+export function updateYtdlp({ force = false } = {}) {
+  if (process.env.ST_YTDLP || process.env.ST_NO_UPDATE === '1') return Promise.resolve(ytdlpState());
+  // One check at a time; whoever asks meanwhile waits for the same one.
+  updateJob ||= (async () => {
+    state.updating = true;
+    state.lastError = '';
+    try {
+      if (!BINARY || fs.existsSync(ENGINE_BIN)) await currentVersion();
+      await (BINARY ? updateBinary(force) : updatePython(force));
+    } catch (e) {
+      state.lastError = String(e.message || e);
+      console.warn('yt-dlp update check failed:', state.lastError);
+    } finally {
+      state.updating = false;
+      updateJob = null;
+    }
+    return ytdlpState();
+  })();
+  return updateJob;
 }
 
 let lastAuto = 0;
@@ -238,9 +328,17 @@ function considerUpdate(why) {
   updateYtdlp().catch(() => {});
 }
 
+let updaterStarted = false;
 export function startUpdater() {
+  if (updaterStarted) return; // the computer app reopens its port when sharing is switched; once is enough
+  updaterStarted = true;
   fs.mkdirSync(CACHE_DIR, { recursive: true });
-  currentVersion().then((v) => console.log('yt-dlp', v || 'not found'));
-  setTimeout(() => updateYtdlp().catch(() => {}), 30_000).unref();
+  if (BINARY && !fs.existsSync(ENGINE_BIN)) {
+    // First start of the computer app: fetch yt-dlp right away instead of when the first video is opened.
+    engineReady().catch(() => {});
+  } else {
+    currentVersion().then((v) => console.log('yt-dlp', v || 'not found'));
+    setTimeout(() => updateYtdlp().catch(() => {}), 30_000).unref();
+  }
   setInterval(() => updateYtdlp().catch(() => {}), 12 * 3600_000).unref();
 }

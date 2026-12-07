@@ -1,4 +1,4 @@
-SourTube plays YouTube and Shorts without ads. The app is a window onto a **SourTube Server**, which runs on an Umbrel and streams the videos; nothing is downloaded or stored.
+SourTube plays YouTube and Shorts without ads. Nothing is downloaded or stored: the video is streamed straight to the screen.
 
 ## Pick the file for your device
 
@@ -13,12 +13,19 @@ SourTube plays YouTube and Shorts without ads. The app is a window onto a **Sour
 
 The apps are not signed with paid developer certificates, which is why Windows, macOS and Android warn on first install.
 
-## You also need a server
+## What it needs
 
-The app asks once for the address of a SourTube Server, for example `umbrel.local:3418`.
+- **On a computer (Windows, Mac, Linux): nothing else.** On the first screen choose **Use this computer**. The first time, the app fetches a small helper program (yt-dlp) that finds the video streams.
+- **On a phone, tablet or TV:** these cannot fetch YouTube streams by themselves, so the app asks once for the address of a SourTube server. That can be:
+  - **a computer running SourTube:** in the computer app, Settings → This device → **Let my other devices use this computer** shows the address to type. The computer has to be on, on the same home network, with SourTube open;
+  - **an Umbrel:** add the community app store https://github.com/Urmomnumber1/hermes-umbrel-store in Umbrel's App Store, install **SourTube Server**, and type `umbrel.local:3418`;
+  - **someone else's server:** your device has to be able to reach it (the same home network, or a private network such as Tailscale). You then share whatever YouTube account is signed in there.
 
-- **Your own Umbrel:** add the community app store https://github.com/Urmomnumber1/hermes-umbrel-store in Umbrel's App Store and install **SourTube Server**.
-- **Someone else's server:** your device has to be able to reach their Umbrel (the same home network, or a private network such as Tailscale). You then share whatever YouTube account is signed in on that server.
+## New in this version
+
+- **Original audio.** Videos always play in the voice they were made with, never an AI-translated one. Settings → Playback → *Always play the original audio* turns this off; an audio-track picker then appears under the video.
+- **Playlists.** Mix playlists open, and every playlist plays in order: **Play all**, a list beside the video, previous / next, and the next video starts by itself.
+- **No Umbrel needed on a computer.** The computer app can now be its own server, and share itself with your other devices.
 
 ## Good to know
 

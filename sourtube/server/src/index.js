@@ -1,5 +1,6 @@
 // SourTube: HTTP server. Serves the page, the JSON API it uses, and the stream proxy.
 import http from 'node:http';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -154,9 +155,19 @@ route('GET', `/api/short/${ID}`, (m) => yt.shortInfo(m[1]));
 route('GET', `/api/stream/${ID}`, (m, q) => resolveStream(m[1], { fresh: q.get('fresh') === '1' }));
 route('GET', `/api/sponsor/${ID}`, (m) => sponsorSegments(m[1]));
 
+// The computer app's built-in server is only ever opened by number (127.0.0.1, or the computer's address
+// on the home network). Refusing every other name stops a web page from reaching it through a domain
+// name that was pointed at this computer.
+const STRICT_HOST = process.env.ST_STRICT_HOST === '1';
+export function hostIsNumber(header) {
+  const h = String(header || '').trim().replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  return h === 'localhost' || net.isIP(h) !== 0;
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+  if (STRICT_HOST && !hostIsNumber(req.headers.host)) return void res.writeHead(421, { 'content-type': 'text/plain' }).end('Open SourTube by its number address.');
 
   if (p.startsWith(PREFIX)) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
@@ -205,8 +216,20 @@ export const server = http.createServer((req, res) => {
   });
 });
 
+// Starts listening and keeps yt-dlp up to date. Resolves with the port that was opened.
+export function start({ port = PORT, host } = {}) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      startUpdater();
+      resolve(server.address().port);
+    });
+  });
+}
+
+// The computer app loads this file and starts the server itself (ST_NO_LISTEN=1); so do the tests.
 if (process.env.ST_NO_LISTEN !== '1') {
-  server.listen(PORT, () => console.log(`SourTube ${VERSION} listening on ${PORT}`));
-  startUpdater();
+  start().then((port) => console.log(`SourTube ${VERSION} listening on ${port}`));
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { server.close(); process.exit(0); });
 }

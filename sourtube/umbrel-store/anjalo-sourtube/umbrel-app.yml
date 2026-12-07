@@ -2,7 +2,7 @@ manifestVersion: 1
 id: anjalo-sourtube
 category: media
 name: SourTube Server
-version: "0.1.0"
+version: "0.2.0"
 tagline: The streaming engine behind the SourTube app
 description: >-
   SourTube is an app for watching YouTube and Shorts without ads. This is the part that runs on your Umbrel:
@@ -20,7 +20,9 @@ description: >-
 
 
   Not affiliated with YouTube or Google. Using an unofficial player is against YouTube's terms of service.
-releaseNotes: "First version."
+releaseNotes: >-
+  Videos now always play in their original voice instead of an AI-translated one (Settings, Playback, to change it).
+  Mix playlists open, and playlists play in order: Play all, a list beside the video, and the next video starts by itself.
 developer: Anjalo
 website: https://github.com/Urmomnumber1/umbrel-apps
 dependencies: []
