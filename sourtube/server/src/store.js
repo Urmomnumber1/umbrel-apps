@@ -11,6 +11,7 @@ export const COOKIES_TXT = path.join(DATA_DIR, 'cookies.txt');
 
 export const DEFAULTS = {
   sponsorBlock: true, // skip sponsor reads inside videos (asks sponsor.ajay.app, see README)
+  originalAudio: true, // play the voice a video was made with, never a machine-translated one
   history: true, // tell YouTube what was watched, so its history and recommendations keep working
   cookiesForStreams: 'auto', // 'auto': only when a video needs sign-in · 'always' · 'never'
   region: '', // two-letter country for signed-out results, e.g. "US"
@@ -33,7 +34,7 @@ export const getSettings = () => settings;
 
 export function setSettings(patch) {
   const next = { ...settings };
-  for (const k of ['sponsorBlock', 'history']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+  for (const k of ['sponsorBlock', 'history', 'originalAudio']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
   if (['auto', 'always', 'never'].includes(patch.cookiesForStreams)) next.cookiesForStreams = patch.cookiesForStreams;
   if (typeof patch.region === 'string' && /^([A-Za-z]{2})?$/.test(patch.region.trim())) next.region = patch.region.trim().toUpperCase();
   settings = next;

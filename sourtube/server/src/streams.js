@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, COOKIES_TXT, getSettings, getAccount } from './store.js';
-import { signUrl } from './hlsproxy.js';
+import { signUrl, noteStream } from './hlsproxy.js';
 
 const PKG_DIR = path.join(DATA_DIR, 'yt-dlp'); // a newer yt-dlp than the one in the image, if one was downloaded
 const CACHE_DIR = path.join(DATA_DIR, 'cache');
@@ -73,21 +73,26 @@ export function explain(stderr) {
 
 // Picks what to play out of yt-dlp's format list. YouTube's own HLS stream is preferred:
 // it has every quality, switches quality by itself, and iPhones play it without extra code.
-export function choose(info) {
+export function choose(info, { originalAudio = true } = {}) {
   const formats = Array.isArray(info.formats) ? info.formats : [];
   const hls = formats.find((f) => f.manifest_url && /^m3u8/.test(f.protocol || '') && !f.has_drm);
+  // yt-dlp marks the voice track a video was made with (as opposed to a translated one) with 10.
+  const lang = formats.find((f) => f.language && f.language_preference === 10)?.language || '';
   const base = {
     id: info.id,
     title: info.title || '',
     duration: info.duration || 0,
     live: !!info.is_live,
+    lang,
     chapters: (info.chapters || []).map((c) => ({ start: c.start_time, title: c.title })).filter((c) => c.title),
   };
   if (hls) return { ...base, type: 'hls', src: hls.manifest_url };
+  const voice = (f) => (originalAudio ? f.language_preference ?? 0 : 0);
   const muxed = formats
     .filter((f) => f.url && /^https?$/.test(f.protocol || '') && f.vcodec && f.vcodec !== 'none' && f.acodec && f.acodec !== 'none' && !f.has_drm)
-    .sort((a, b) => (b.height || 0) - (a.height || 0));
-  const file = muxed.find((f) => (f.height || 0) <= 720) || muxed[muxed.length - 1];
+    .sort((a, b) => voice(b) - voice(a) || (b.height || 0) - (a.height || 0));
+  const best = muxed.filter((f) => voice(f) === voice(muxed[0]));
+  const file = best.find((f) => (f.height || 0) <= 720) || best[best.length - 1];
   if (file) return { ...base, type: 'file', src: file.url, mime: file.ext === 'webm' ? 'video/webm' : 'video/mp4' };
   return null;
 }
@@ -116,10 +121,13 @@ async function extract(id, withCookies) {
   if (r.code !== 0) throw explain(r.err);
   let info;
   try { info = JSON.parse(r.out); } catch { throw new StreamError('failed', 'yt-dlp returned something unreadable.'); }
-  const pick = choose(info);
+  const pick = choose(info, { originalAudio: getSettings().originalAudio !== false });
   if (!pick) throw new StreamError('failed', 'No playable stream was found for this video.');
   return pick;
 }
+
+// A changed setting can change which stream is right for a video.
+export const forgetStreams = () => cache.clear();
 
 export async function resolveStream(id, { fresh = false } = {}) {
   if (!/^[\w-]{11}$/.test(id)) throw new StreamError('gone', 'That is not a video id.');
@@ -145,6 +153,7 @@ export async function resolveStream(id, { fresh = false } = {}) {
         pick = await extract(id, true);
       }
     }
+    if (pick.type === 'hls') noteStream(pick.src, { lang: pick.lang });
     const value = {
       id,
       type: pick.type,

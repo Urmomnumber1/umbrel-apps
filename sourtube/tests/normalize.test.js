@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collect, comment, channelStats, pickThumb, shortDetails, shortFromEndpoint, txt } from '../server/src/normalize.js';
+import { collect, comment, channelStats, pickThumb, shortDetails, shortFromEndpoint, txt, playlistPanel } from '../server/src/normalize.js';
 
 const thumbs = (id) => [{ url: `https://i.ytimg.com/vi/${id}/s.jpg`, width: 168 }, { url: `https://i.ytimg.com/vi/${id}/m.jpg`, width: 336 }, { url: `https://i.ytimg.com/vi/${id}/l.jpg`, width: 720 }];
 const T = (text) => ({ text });
@@ -94,4 +94,18 @@ test('comments', () => {
   const c = comment({ type: 'CommentThread', comment: { comment_id: 'c1', content: T('Hello'), author: { id: 'UC3', name: 'N/A', thumbnails: [] }, published_time: '2 years ago', like_count: '2K', reply_count: '15', is_pinned: false } });
   assert.deepEqual(c, { id: 'c1', text: 'Hello', author: '', authorId: 'UC3', avatar: '', published: '2 years ago', likes: '2K', replies: '15', pinned: false });
   assert.equal(comment({}), null);
+});
+
+test('the playlist beside a playing video', () => {
+  const v = (id, title, extra = {}) => ({ playlistPanelVideoRenderer: { videoId: id, title: { simpleText: title }, lengthText: { simpleText: '3:34' }, thumbnail: { thumbnails: [{ url: '//i.ytimg.com/vi/' + id + '/hq.jpg', width: 336 }] },
+    longBylineText: { runs: [{ text: 'Rick', navigationEndpoint: { browseEndpoint: { browseId: 'UCuAXFkgsw1L7xaCfnd5JJOw' } } }] }, ...extra } });
+  const p = playlistPanel({ playlistId: 'PL1', title: 'Hits', ownerName: { simpleText: 'Music' }, totalVideos: 182, isInfinite: false,
+    contents: [v('aaaaaaaaaaa', 'One'), { messageRenderer: { text: 'hidden' } }, v('bbbbbbbbbbb', 'Two', { selected: true }), v('aaaaaaaaaaa', 'One again')] });
+  assert.deepEqual([p.id, p.title, p.channel, p.total, p.endless, p.index], ['PL1', 'Hits', 'Music', 182, false, 1]);
+  assert.deepEqual(p.items.map((x) => x.id), ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+  assert.deepEqual(p.items[0], { kind: 'video', id: 'aaaaaaaaaaa', title: 'One', thumb: 'https://i.ytimg.com/vi/aaaaaaaaaaa/hq.jpg', duration: '3:34', channel: { id: 'UCuAXFkgsw1L7xaCfnd5JJOw', name: 'Rick', avatar: '' } });
+  const mix = playlistPanel({ title: 'Mix', isInfinite: true, contents: [v('ccccccccccc', 'Three')] });
+  assert.deepEqual([mix.total, mix.endless, mix.index], [0, true, -1]);
+  assert.equal(playlistPanel(undefined), null);
+  assert.equal(playlistPanel({}), null);
 });

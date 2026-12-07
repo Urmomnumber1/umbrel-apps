@@ -10,7 +10,7 @@ import { ApiError } from './yt.js';
 import { parseCookieInput } from './cookies.js';
 import { getAccount, saveAccount, clearAccount, getSettings, setSettings } from './store.js';
 import { PREFIX, proxy } from './hlsproxy.js';
-import { resolveStream, StreamError, ytdlpState, updateYtdlp, startUpdater } from './streams.js';
+import { resolveStream, forgetStreams, StreamError, ytdlpState, updateYtdlp, startUpdater } from './streams.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, '..', 'public');
@@ -115,9 +115,10 @@ route('POST', '/api/account', async (_m, _q, body) => {
 });
 route('DELETE', '/api/account', () => { clearAccount(); yt.resetSession(); return state(); });
 route('POST', '/api/settings', (_m, _q, body) => {
-  const before = getSettings().region;
+  const before = getSettings();
   setSettings(body || {});
-  if (getSettings().region !== before) yt.resetSession();
+  if (getSettings().region !== before.region) yt.resetSession();
+  if (getSettings().originalAudio !== before.originalAudio) forgetStreams();
   return state();
 });
 route('POST', '/api/ytdlp/update', async () => { await updateYtdlp(); return state(); });
@@ -135,6 +136,10 @@ route('GET', '/api/search', (_m, q) => {
 });
 route('GET', '/api/suggest', (_m, q) => yt.suggest((q.get('q') || '').slice(0, 100)));
 route('GET', '/api/playlist/([\\w-]{2,64})', (m) => yt.playlist(m[1]));
+route('GET', '/api/queue', (_m, q) => {
+  const v = q.get('v') || '';
+  return yt.queue(q.get('list') || '', /^[\w-]{11}$/.test(v) ? v : '');
+});
 route('GET', `/api/video/${ID}`, (m) => yt.video(m[1]));
 route('GET', `/api/video/${ID}/comments`, (m) => yt.comments(m[1]));
 route('POST', `/api/video/${ID}/watched`, (m) => yt.markWatched(m[1]));

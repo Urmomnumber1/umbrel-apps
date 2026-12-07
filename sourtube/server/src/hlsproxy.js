@@ -4,6 +4,7 @@
 // Links are signed, so this can only fetch addresses that this server itself handed out.
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
+import { getSettings } from './store.js';
 
 const SECRET = crypto.randomBytes(32);
 // Streams only ever come from Google's video servers. ST_EXTRA_STREAM_HOSTS (exact host names, comma-separated)
@@ -36,13 +37,99 @@ export function openUrl(path, allow = ALLOWED) {
   return u;
 }
 
+// ---- which voice plays ----
+// YouTube adds machine-translated ("auto-dubbed") voice tracks to many videos and marks one of them as the
+// track to play. A stream's audio choices are listed in its master playlist, one EXT-X-MEDIA line each, and
+// the address of each says what it is ("acont=original", "acont=dubbed-auto", ...).
+
+const attr = (line, name) => {
+  const m = new RegExp('(?:^|[:,])' + name + '=("([^"]*)"|[^,]*)').exec(line);
+  return m ? (m[2] ?? m[1]) : '';
+};
+const setAttr = (line, name, value) => {
+  const re = new RegExp('((?:^|[:,])' + name + '=)("[^"]*"|[^,]*)');
+  return re.test(line) ? line.replace(re, '$1' + value) : line + ',' + name + '=' + value;
+};
+
+function unescapeAll(u) {
+  let out = u;
+  for (let i = 0; i < 2; i++) {
+    try { out = decodeURIComponent(out); } catch { break; }
+  }
+  return out;
+}
+
+// 'original' | 'dubbed' | 'described' | '' (says nothing about itself)
+export function audioKind(uri, name = '') {
+  const u = unescapeAll(uri || '');
+  if (/acont=original/i.test(u) || /\boriginal\b/i.test(name)) return 'original';
+  if (/acont=dubbed/i.test(u) || /\bdubbed\b|auto-dub/i.test(name)) return 'dubbed';
+  if (/acont=descriptive/i.test(u) || /\bdescripti(ve|on)\b/i.test(name)) return 'described';
+  return '';
+}
+
+const sameLang = (a, b) => !!a && !!b && a.toLowerCase().split('-')[0] === b.toLowerCase().split('-')[0];
+
+// Returns the lines of a master playlist with only the original voice left in every group of audio
+// choices. `lang` is the video's own language when it is known (from yt-dlp); it is only used when the
+// playlist itself does not say which track is the original. A playlist that gives no clue is left as it is.
+export function keepOriginalAudio(lines, lang = '') {
+  const drop = new Set();
+  const edits = new Map();
+  const groups = new Map();
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    if (!t.startsWith('#EXT-X-MEDIA:') || attr(t, 'TYPE') !== 'AUDIO') return;
+    const g = attr(t, 'GROUP-ID');
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ i, kind: audioKind(attr(t, 'URI'), attr(t, 'NAME')), lang: attr(t, 'LANGUAGE') });
+  });
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    let keep = list.filter((e) => e.kind === 'original');
+    if (!keep.length && lang) {
+      const plain = list.filter((e) => !e.kind && e.lang);
+      keep = plain.filter((e) => e.lang.toLowerCase() === lang.toLowerCase());
+      if (!keep.length) keep = plain.filter((e) => sameLang(e.lang, lang));
+    }
+    if (!keep.length && list.some((e) => e.kind === 'dubbed')) keep = list.filter((e) => !e.kind);
+    if (!keep.length) continue;
+    for (const e of list) {
+      if (!keep.includes(e)) drop.add(e.i);
+      else edits.set(e.i, setAttr(setAttr(lines[e.i], 'DEFAULT', e === keep[0] ? 'YES' : 'NO'), 'AUTOSELECT', 'YES'));
+    }
+  }
+  // Some streams carry the voice inside each video quality instead; there, drop the dubbed qualities.
+  const variants = [];
+  lines.forEach((line, i) => {
+    if (!line.trim().startsWith('#EXT-X-STREAM-INF:')) return;
+    let j = i + 1;
+    while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith('#'))) j++;
+    if (j < lines.length) variants.push({ i, j, kind: audioKind(lines[j]) });
+  });
+  if (variants.some((v) => v.kind === 'original')) {
+    for (const v of variants) if (v.kind === 'dubbed' || v.kind === 'described') { drop.add(v.i); drop.add(v.j); }
+  }
+  if (!drop.size && !edits.size) return lines;
+  return lines.map((line, i) => edits.get(i) ?? line).filter((_, i) => !drop.has(i));
+}
+
+// What streams.js learned about a stream when it looked it up (the video's own language), by master address.
+const hints = new Map();
+export function noteStream(url, hint) {
+  hints.set(url, hint);
+  if (hints.size > 600) hints.delete(hints.keys().next().value);
+}
+
 // Rewrites every address in an HLS playlist (lines and URI="…" attributes) to a signed link to this server.
-export function rewritePlaylist(text, baseUrl, sign = signUrl) {
+// With `originalAudio`, translated voice tracks are taken out first.
+export function rewritePlaylist(text, baseUrl, sign = signUrl, { originalAudio = false, lang = '' } = {}) {
   const abs = (u) => {
     try { return sign(new URL(u, baseUrl).href); } catch { return u; }
   };
-  return text
-    .split(/\r?\n/)
+  let lines = text.split(/\r?\n/);
+  if (originalAudio) lines = keepOriginalAudio(lines, lang);
+  return lines
     .map((line) => {
       const t = line.trim();
       if (!t) return line;
@@ -90,7 +177,7 @@ export async function proxy(req, res, path, allow = ALLOWED) {
   const { r } = up;
   const type = r.headers.get('content-type') || '';
   if (r.ok && isPlaylist(type, up.url)) {
-    const body = rewritePlaylist(await r.text(), up.url);
+    const body = rewritePlaylist(await r.text(), up.url, signUrl, { originalAudio: getSettings().originalAudio !== false, lang: hints.get(u)?.lang });
     res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' }).end(body);
     return;
   }

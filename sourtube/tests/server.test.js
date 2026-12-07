@@ -17,6 +17,13 @@ const upstream = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
     return res.end('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="en",DEFAULT=YES,URI="audio/pl.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360,AUDIO="a"\nvideo/pl.m3u8\n');
   }
+  if (req.url === '/dubbed.m3u8') {
+    res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+    return res.end(['#EXTM3U',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="es",NAME="Spanish",DEFAULT=YES,AUTOSELECT=YES,URI="audio/pl.m3u8?xtags=acont%3Ddubbed-auto%3Alang%3Des"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",NAME="English",DEFAULT=NO,AUTOSELECT=YES,URI="audio/pl.m3u8?xtags=acont%3Doriginal%3Alang%3Den"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360,AUDIO="a"', 'video/pl.m3u8', ''].join('\n'));
+  }
   if (req.url === '/video/pl.m3u8') {
     res.writeHead(200, { 'content-type': 'application/x-mpegURL' });
     return res.end('#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2,\nseg1.m4s\n#EXT-X-ENDLIST\n');
@@ -54,7 +61,7 @@ fs.appendFileSync(${JSON.stringify(path.join(tmp, 'calls.log'))}, args.join(' ')
 const id = args.at(-1).split('v=')[1];
 if (id === 'botbotbotbo') { console.error('ERROR: [youtube] ' + id + ': Sign in to confirm you’re not a bot. Use --cookies'); process.exit(1); }
 if (id === 'agerestrict' && !args.includes('--cookies')) { console.error('ERROR: [youtube] ' + id + ': Sign in to confirm your age.'); process.exit(1); }
-console.log(JSON.stringify({ id, title: 'Test', duration: 12, formats: [{ format_id: '232', protocol: 'm3u8_native', manifest_url: ${JSON.stringify(upstreamUrl)} + (id === 'awayawayawa' ? '/away' : '/master.m3u8'), url: 'x', vcodec: 'avc1' }] }));
+console.log(JSON.stringify({ id, title: 'Test', duration: 12, formats: [{ format_id: '232', protocol: 'm3u8_native', manifest_url: ${JSON.stringify(upstreamUrl)} + (id === 'awayawayawa' ? '/away' : id === 'dubdubdubdu' ? '/dubbed.m3u8' : '/master.m3u8'), url: 'x', vcodec: 'avc1' }] }));
 `);
   fs.chmodSync(fake, 0o755);
 
@@ -87,7 +94,7 @@ test('serves the page with a strict content policy', async () => {
 test('starts signed out with default settings', async () => {
   const s = await (await get('/api/state')).json();
   assert.equal(s.signedIn, false);
-  assert.deepEqual(s.settings, { sponsorBlock: true, history: true, cookiesForStreams: 'auto', region: '' });
+  assert.deepEqual(s.settings, { sponsorBlock: true, originalAudio: true, history: true, cookiesForStreams: 'auto', region: '' });
 });
 
 test('changes are only accepted from the app itself', async () => {
@@ -95,7 +102,7 @@ test('changes are only accepted from the app itself', async () => {
   assert.equal((await post('/api/settings', { sponsorBlock: false }, { 'content-type': 'application/json', origin: 'https://evil.example' })).status, 403, 'another site is refused');
   const ok = await post('/api/settings', { sponsorBlock: false, region: 'de', cookiesForStreams: 'bogus', extra: 1 });
   assert.equal(ok.status, 200);
-  assert.deepEqual((await ok.json()).settings, { sponsorBlock: false, history: true, cookiesForStreams: 'auto', region: 'DE' });
+  assert.deepEqual((await ok.json()).settings, { sponsorBlock: false, originalAudio: true, history: true, cookiesForStreams: 'auto', region: 'DE' });
   assert.deepEqual(await (await get('/api/sponsor/aaaaaaaaaaa')).json(), [], 'no lookups once sponsor skipping is off');
   await post('/api/settings', { region: '' });
 });
@@ -116,6 +123,26 @@ test('account pages ask for sign-in', async () => {
   }
   assert.equal((await post('/api/video/aaaaaaaaaaa/rate', { action: 'like' })).status, 401);
   assert.equal((await post('/api/channel/UCaaaaaaaaaaaaaaaaaaaaaa/subscribe', { on: true })).status, 401);
+});
+
+test('a dubbed video plays in its original voice unless the setting is turned off', async () => {
+  const voices = async () => {
+    const s = await (await get('/api/stream/dubdubdubdu')).json();
+    return (await (await get(s.url)).text()).split('\n').filter((l) => l.includes('TYPE=AUDIO')).map((l) => /NAME="(\w+)",DEFAULT=(\w+)/.exec(l).slice(1).join(' '));
+  };
+  assert.deepEqual(await voices(), ['English YES']);
+  await post('/api/settings', { originalAudio: false });
+  assert.deepEqual(await voices(), ['Spanish YES', 'English NO'], 'off: the stream is passed on as YouTube made it');
+  await post('/api/settings', { originalAudio: true });
+  assert.deepEqual(await voices(), ['English YES']);
+});
+
+test('the playlist queue refuses what is not a playlist, and asks for sign-in for account lists', async () => {
+  assert.equal((await get('/api/queue')).status, 400);
+  assert.equal((await get('/api/queue?list=a%20b')).status, 400);
+  const r = await get('/api/queue?list=WL');
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).code, 'signin');
 });
 
 test('a video plays through the proxy: playlists rewritten, segments passed through', async () => {

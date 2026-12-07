@@ -214,6 +214,38 @@ export function collect(...roots) {
   return out;
 }
 
+// The list YouTube shows beside a video that is playing from a playlist or a Mix
+// (raw "playlist" object of a /next response). Mixes have no end, so they have no total.
+export function playlistPanel(p) {
+  if (!p || !Array.isArray(p.contents)) return null;
+  const items = [];
+  let index = -1;
+  for (const c of p.contents) {
+    const v = c?.playlistPanelVideoRenderer;
+    if (!v?.videoId || items.some((x) => x.id === v.videoId)) continue;
+    if (v.selected) index = items.length;
+    const by = v.longBylineText?.runs?.[0] || v.shortBylineText?.runs?.[0];
+    const channelId = by?.navigationEndpoint?.browseEndpoint?.browseId || '';
+    items.push({
+      kind: 'video',
+      id: v.videoId,
+      title: txt(v.title),
+      thumb: pickThumb(v.thumbnail?.thumbnails),
+      duration: TIME_RE.test(txt(v.lengthText)) ? txt(v.lengthText) : '',
+      channel: by?.text ? { id: channelId.startsWith('UC') ? channelId : '', name: by.text, avatar: '' } : null,
+    });
+  }
+  return {
+    id: p.playlistId || '',
+    title: txt(p.title) || txt(p.titleText),
+    channel: txt(p.ownerName) || txt(p.longBylineText),
+    total: Number(p.totalVideos) || 0,
+    endless: !!p.isInfinite,
+    index,
+    items,
+  };
+}
+
 // Depth-first search for the first value stored under `key` anywhere in a raw API response.
 export function findKey(o, key, depth = 0) {
   if (!o || typeof o !== 'object' || depth > 30) return undefined;
