@@ -1,0 +1,36 @@
+manifestVersion: 1
+id: anjalo-sourtube
+category: media
+name: SourTube Server
+version: "0.1.0"
+tagline: The streaming engine behind the SourTube app
+description: >-
+  SourTube is an app for watching YouTube and Shorts without ads. This is the part that runs on your Umbrel:
+  it fetches the videos and streams them straight to the SourTube app on your computer, phone, tablet or TV.
+  Nothing is downloaded or stored; the video only passes through.
+
+
+  Install this, then install the SourTube app (Windows, Mac, Linux, iPhone, iPad, Android, Android TV, Fire TV)
+  and enter this Umbrel's address (ending in :3418). Or open that address in any browser.
+
+
+  Sign in with your YouTube account once (Settings, by pasting the cookies of a browser session) and every device
+  gets your home feed, subscriptions, history, playlists and likes. Sponsor reads inside videos are skipped,
+  and the video engine (yt-dlp) keeps itself up to date.
+
+
+  Not affiliated with YouTube or Google. Using an unofficial player is against YouTube's terms of service.
+releaseNotes: "First version."
+developer: Anjalo
+website: https://github.com/Urmomnumber1/umbrel-apps
+dependencies: []
+repo: https://github.com/Urmomnumber1/umbrel-apps
+support: https://github.com/Urmomnumber1/hermes-umbrel-store/issues
+port: 3418
+icon: https://raw.githubusercontent.com/Urmomnumber1/hermes-umbrel-store/main/anjalo-sourtube/icon.png
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+submitter: Anjalo
+submission: ""

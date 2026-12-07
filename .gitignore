@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 dev-data/
 .venv/
+node_modules/
+sourtube/server/data/

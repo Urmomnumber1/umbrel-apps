@@ -1,7 +1,12 @@
-# Stocks AI: source
+# Apps: source
 
-Source code for the **Stocks AI** Umbrel app. The app is installed from the community store
+Source code for the apps whose Umbrel side is listed in the community store
 https://github.com/Urmomnumber1/hermes-umbrel-store
 
-- App code, risk rules and docs: [`stocks-ai/`](stocks-ai/README.md)
-- GitHub Actions builds the Docker image (amd64 + arm64) on every change under `stocks-ai/app/` and publishes it to `ghcr.io/urmomnumber1/stocks-ai`.
+| App | Folder | Image |
+| --- | --- | --- |
+| **Stocks AI**: an AI portfolio assistant with hard risk limits | [`stocks-ai/`](stocks-ai/README.md) | `ghcr.io/urmomnumber1/stocks-ai` |
+| **SourTube**: YouTube and Shorts without the ads. Its own app for computers, iPhone and iPad, Android and TVs, plus the server on the Umbrel that streams to it | [`sourtube/`](sourtube/README.md) | `ghcr.io/urmomnumber1/sourtube` (server) |
+
+GitHub Actions builds each Docker image (amd64 + arm64) when its source changes on `main`
+and publishes it to GitHub's container registry.

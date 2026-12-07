@@ -1,0 +1,48 @@
+# Builds the SourTube app for iPhone and iPad as an unsigned .ipa, attached to the run as an artifact.
+# AltStore or SideStore signs it with your own Apple ID when you install it.
+name: SourTube iPhone and iPad build
+
+on:
+  push:
+    branches: [main]
+    paths: ["sourtube/ios/**", "sourtube/desktop/connect.html", "sourtube/server/VERSION", ".github/workflows/sourtube-ios.yml"]
+  pull_request:
+    paths: ["sourtube/ios/**", "sourtube/desktop/connect.html", "sourtube/server/VERSION", ".github/workflows/sourtube-ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: sourtube/ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          VERSION="$(cat ../server/VERSION)"
+          xcodebuild -project SourTube.xcodeproj -scheme SourTube -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" build | tail -60
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/SourTube.app"
+          test -f "$APP/connect.html"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qr "$GITHUB_WORKSPACE/SourTube-ios-$VERSION.ipa" Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sourtube-ios
+          if-no-files-found: error
+          path: SourTube-ios-*.ipa

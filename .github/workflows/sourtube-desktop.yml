@@ -1,0 +1,48 @@
+# Builds the SourTube computer app for Windows, macOS and Linux. The installers are attached to the run as artifacts.
+name: SourTube desktop builds
+
+on:
+  push:
+    branches: [main]
+    paths: ["sourtube/desktop/**", ".github/workflows/sourtube-desktop.yml"]
+  pull_request:
+    paths: ["sourtube/desktop/**", ".github/workflows/sourtube-desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: macos-latest
+            name: mac
+          - os: ubuntu-latest
+            name: linux
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sourtube/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - name: Build the installers
+        run: npx electron-builder --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sourtube-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            sourtube/desktop/dist/*.exe
+            sourtube/desktop/dist/*.dmg
+            sourtube/desktop/dist/*.AppImage
+            sourtube/desktop/dist/*.deb

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page's own background colours (light and dark), so the edges of the screen match it. -->
+    <color name="page">#F6F7F9</color>
+    <color name="icon_background">#14161C</color>
+    <bool name="light_bars">true</bool>
+</resources>
