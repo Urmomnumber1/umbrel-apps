@@ -8,6 +8,7 @@ on:
   pull_request:
     paths: ["sourtube/desktop/**", ".github/workflows/sourtube-desktop.yml"]
   workflow_dispatch:
+  workflow_call: # used by sourtube-release.yml
 
 permissions:
   contents: read

@@ -1,0 +1,52 @@
+# Publishes SourTube for everyone: builds the apps for every device and attaches them to a public
+# release page (github.com/<owner>/<repo>/releases), which anyone can download from without signing in.
+#
+# Run it by hand: Actions -> SourTube release -> Run workflow. The version comes from
+# sourtube/server/VERSION; running it again for the same version replaces that release's files.
+name: SourTube release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/sourtube-desktop.yml
+  android:
+    uses: ./.github/workflows/sourtube-android.yml
+    secrets: inherit # the optional Android signing key
+  ios:
+    uses: ./.github/workflows/sourtube-ios.yml
+
+  release:
+    needs: [desktop, android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and its tag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(cat sourtube/server/VERSION)"
+          TAG="sourtube-v$VERSION"
+          mkdir files
+          # One file per kind of device. The Windows installer picks Intel/AMD or ARM by itself.
+          cp built/SourTube-win.exe built/SourTube-mac-arm64.dmg built/SourTube-mac-x64.dmg \
+             built/SourTube-linux-x86_64.AppImage built/SourTube-linux-amd64.deb \
+             "built/SourTube-android-$VERSION.apk" "built/SourTube-ios-$VERSION.ipa" files/
+          ls -la files
+          sed "s/{VERSION}/$VERSION/g" sourtube/release-notes.md > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" files/* --clobber
+            gh release edit "$TAG" --title "SourTube $VERSION" --notes-file notes.md
+          else
+            gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "SourTube $VERSION" --notes-file notes.md
+          fi
