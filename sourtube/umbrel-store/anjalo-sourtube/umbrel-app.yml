@@ -6,12 +6,12 @@ version: "0.1.0"
 tagline: The streaming engine behind the SourTube app
 description: >-
   SourTube is an app for watching YouTube and Shorts without ads. This is the part that runs on your Umbrel:
-  it fetches the videos and streams them straight to the SourTube app on your computer or phone.
+  it fetches the videos and streams them straight to the SourTube app on your computer, phone, tablet or TV.
   Nothing is downloaded or stored; the video only passes through.
 
 
-  Install this, then install SourTube on your computer and enter this Umbrel's address (ending in :3418).
-  On a phone, open that address in the browser and choose "Add to Home Screen".
+  Install this, then install the SourTube app (Windows, Mac, Linux, iPhone, iPad, Android, Android TV, Fire TV)
+  and enter this Umbrel's address (ending in :3418). Or open that address in any browser.
 
 
   Sign in with your YouTube account once (Settings, by pasting the cookies of a browser session) and every device
