@@ -58,10 +58,18 @@ of them) and then shows the server's interface. Settings → This device → **C
 
 Umbrel's login protects the server through its app proxy.
 
+### Where to get the apps
+
+Everything is on the releases page, which anyone can download from without a GitHub account:
+https://github.com/Urmomnumber1/umbrel-apps/releases
+
+To publish a version there, run the **SourTube release** workflow (Actions → SourTube release → Run workflow).
+It builds the apps for every device and attaches them to a release named after `server/VERSION`. Between
+releases, each build workflow also keeps its result under the run's Artifacts (those need a GitHub sign-in).
+
 ### 2. The app, on a computer
 
-The **SourTube desktop builds** workflow builds the installers (`.exe`, `.dmg`, `.AppImage`, `.deb`). Download them
-from the workflow run's Artifacts. On first start, type your Umbrel's address, for example `umbrel.local:3418`.
+Download the installer for your system (`.exe`, `.dmg`, `.AppImage` or `.deb`). On first start, type your Umbrel's address, for example `umbrel.local:3418`.
 If Umbrel asks for its password inside the window, enter it once.
 
 The builds are not signed with paid developer certificates (the same as Sour Player), so Windows and macOS warn on
@@ -69,8 +77,7 @@ first launch.
 
 ### 3. On an Android phone or tablet
 
-The **SourTube Android and TV build** workflow builds `SourTube-android-<version>.apk`. Download it from the
-workflow run's Artifacts onto the phone, open it and allow the install ("install unknown apps"). On first start,
+Download `SourTube-android-<version>.apk` onto the phone, open it and allow the install ("install unknown apps"). On first start,
 type your Umbrel's address.
 
 Without a signing key in the repository the `.apk` is signed with a throwaway key: it installs and works, but to
@@ -80,7 +87,7 @@ Player uses).
 
 ### 4. On an iPhone or iPad
 
-The **SourTube iPhone and iPad build** workflow builds an unsigned `SourTube-ios-<version>.ipa`. Install it with
+`SourTube-ios-<version>.ipa` is unsigned. Install it with
 AltStore or SideStore, which sign it with your own Apple ID (the same way as Sour Player). The first time you
 connect, iOS asks whether SourTube may find devices on your local network: allow it, then tap Connect again.
 
