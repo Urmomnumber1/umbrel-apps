@@ -1,12 +1,13 @@
 # Builds the SourTube computer app for Windows, macOS and Linux. The installers are attached to the run as artifacts.
+# The app contains the server (sourtube/server), so a change there rebuilds the app too.
 name: SourTube desktop builds
 
 on:
   push:
     branches: [main]
-    paths: ["sourtube/desktop/**", ".github/workflows/sourtube-desktop.yml"]
+    paths: ["sourtube/desktop/**", "sourtube/server/**", ".github/workflows/sourtube-desktop.yml"]
   pull_request:
-    paths: ["sourtube/desktop/**", ".github/workflows/sourtube-desktop.yml"]
+    paths: ["sourtube/desktop/**", "sourtube/server/**", ".github/workflows/sourtube-desktop.yml"]
   workflow_dispatch:
   workflow_call: # used by sourtube-release.yml
 
@@ -38,6 +39,17 @@ jobs:
       - run: npm test
       - name: Build the installers
         run: npx electron-builder --publish never
+      # Starts the packed app without a window and checks that the server inside it answers and that
+      # yt-dlp's program for this system downloads and runs ("Use this computer").
+      - name: Self-test the packed app
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            command -v xvfb-run >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
+            xvfb-run -a node scripts/selftest.js
+          else
+            node scripts/selftest.js
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: sourtube-${{ matrix.name }}

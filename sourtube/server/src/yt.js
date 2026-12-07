@@ -2,7 +2,7 @@
 // channels, Shorts, and the signed-in actions. Returns plain objects ready for the page.
 import crypto from 'node:crypto';
 import { Innertube, Log } from 'youtubei.js';
-import { channelStats, collect, comment, findKey, pickThumb, shortDetails, shortFromEndpoint, txt } from './normalize.js';
+import { channelStats, collect, comment, findKey, pickThumb, playlistPanel, shortDetails, shortFromEndpoint, txt } from './normalize.js';
 import { getAccount, getSettings } from './store.js';
 
 Log.setLevel(Log.Level.NONE);
@@ -159,9 +159,42 @@ function searchPage(s) {
 export const search = (q) => wrap(async () => searchPage(await (await yt()).search(q)));
 export const suggest = (q) => wrap(async () => (await (await yt()).getSearchSuggestions(q)).slice(0, 10)).catch(() => []);
 
+const LIST_ID = /^[\w-]{2,64}$/;
+
+// A playlist as the watch page lists it: the videos around the one that is playing, and where that one is.
+// This is also the only way to see inside a Mix, which YouTube builds per viewer and has no page of its own.
+export const queue = (listId, videoId) => wrap(async () => {
+  if (!LIST_ID.test(listId)) throw new ApiError(400, 'That is not a playlist.', 'gone');
+  if (['WL', 'LL'].includes(listId)) needAccount();
+  const y = await yt();
+  const ask = (withVideo) => y.actions.execute('/next', { playlistId: listId, ...(withVideo ? { videoId } : {}) });
+  let r = await ask(!!videoId);
+  let p = playlistPanel(r.data?.contents?.twoColumnWatchNextResults?.playlist?.playlist);
+  // A video that is not in the list gets no list back; the list from its start is still useful.
+  if (!p?.items.length && videoId) {
+    r = await ask(false);
+    p = playlistPanel(r.data?.contents?.twoColumnWatchNextResults?.playlist?.playlist);
+  }
+  if (!p?.items.length) throw new ApiError(404, 'YouTube returned nothing for this playlist. It may be private or deleted.', 'gone');
+  return { ...p, id: listId };
+});
+
+const isMix = (id) => /^RD/.test(id);
+
 export const playlist = (id) => wrap(async () => {
   if (['WL', 'LL'].includes(id)) needAccount();
-  const p = await (await yt()).getPlaylist(id);
+  const fromQueue = async () => {
+    const q = await queue(id, /^RD[\w-]{11}$/.test(id) ? id.slice(2) : '');
+    return { id, title: q.title, count: q.endless ? 'Mix' : q.total ? q.total + ' videos' : '', channel: q.channel, items: q.items, next: null };
+  };
+  if (isMix(id)) return fromQueue();
+  let p;
+  try {
+    p = await (await yt()).getPlaylist(id);
+  } catch (e) {
+    // Some playlists have no page of their own (or one this app cannot read) but still play.
+    try { return await fromQueue(); } catch { throw e; }
+  }
   return {
     id,
     title: txt(p.info?.title),

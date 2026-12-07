@@ -11,6 +11,14 @@ files:
   - connect.html
   - lib/**
   - package.json
+  # The SourTube server itself, so the app can also run without an Umbrel ("Use this computer").
+  - from: ../server
+    to: server
+    filter:
+      - src/**
+      - public/**
+      - VERSION
+      - package.json
 electronLanguages:
   - en-US
 npmRebuild: false
@@ -38,7 +46,7 @@ mac:
   gatekeeperAssess: false
   notarize: false
   extendInfo:
-    NSLocalNetworkUsageDescription: SourTube connects to the SourTube server on your home network.
+    NSLocalNetworkUsageDescription: SourTube connects to the SourTube server on your home network, and can let your other devices use this computer as theirs.
 
 linux:
   target:

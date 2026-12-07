@@ -27,6 +27,18 @@ test('without HLS, the best single file up to 720p is used', () => {
   assert.equal(pick.src, 'https://a/22');
 });
 
+test('the video\'s own language is passed on, and a single file is picked in the original voice', () => {
+  const hls = choose({ formats: [
+    { format_id: '233-0', protocol: 'm3u8_native', url: 'https://a/es', manifest_url: 'https://a/master.m3u8', vcodec: 'none', language: 'es', language_preference: -1 },
+    { format_id: '233-1', protocol: 'm3u8_native', url: 'https://a/en', manifest_url: 'https://a/master.m3u8', vcodec: 'none', language: 'en-US', language_preference: 10 },
+  ] });
+  assert.equal(hls.lang, 'en-US');
+  const f = (id, height, language, language_preference) => ({ format_id: id, protocol: 'https', url: 'https://a/' + id, vcodec: 'avc1', acodec: 'mp4a', height, ext: 'mp4', language, language_preference });
+  const formats = [f('18-es', 720, 'es', -1), f('18-en', 360, 'en', 10), f('18-fr', 720, 'fr', -1)];
+  assert.equal(choose({ formats }).src, 'https://a/18-en', 'the original voice wins over a sharper picture');
+  assert.equal(choose({ formats }, { originalAudio: false }).src, 'https://a/18-es');
+});
+
 test('nothing playable gives null', () => {
   assert.equal(choose({ formats: [{ protocol: 'https', url: 'u', vcodec: 'avc1', acodec: 'none' }] }), null);
   assert.equal(choose({}), null);

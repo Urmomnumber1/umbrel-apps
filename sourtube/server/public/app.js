@@ -41,6 +41,8 @@ const ICONS = {
   mute: 'M4 9h4l5-4v14l-5-4H4zm12 0 5 6m0-6-5 6',
   sound: 'M4 9h4l5-4v14l-5-4H4zm12-1a5 5 0 0 1 0 8m2.500-10.500a9 9 0 0 1 0 13',
   play: 'M8 5v14l11-7z',
+  next: 'M6 5v14l9-7zM17 5v14',
+  prev: 'M18 5v14l-9-7zM7 5v14',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 9c0-4 3.500-7 8-7s8 3 8 7',
 };
 
@@ -50,7 +52,7 @@ async function api(path, method, body) {
   try {
     r = await fetch(path, opt);
   } catch {
-    throw Object.assign(new Error('The app on your Umbrel is not answering.'), { code: 'offline' });
+    throw Object.assign(new Error('The SourTube server is not answering.'), { code: 'offline' });
   }
   const data = await r.json().catch(() => ({ error: 'The server sent something unreadable.' }));
   if (!r.ok) throw Object.assign(new Error(data.error || 'Request failed'), { code: data.code, status: r.status });
@@ -133,8 +135,8 @@ function channelLink(c, cls = 'meta') {
   return c.id ? h('a', { class: cls + ' chan', href: '#/channel/' + c.id, text: c.name }) : h('span', { class: cls, text: c.name });
 }
 
-function videoCard(it, compact) {
-  const href = '#/watch/' + it.id;
+function videoCard(it, compact, list) {
+  const href = '#/watch/' + it.id + (list ? '?list=' + list : '');
   return h('article', { class: compact ? 'card compact' : 'card' },
     h('a', { class: 'thumb', href, 'aria-label': it.title },
       it.thumb && img(it.thumb),
@@ -205,7 +207,7 @@ function feedList(parent, first, ctx, opts = {}) {
           grid = h('div', { class: allShorts ? 'grid shorts-grid' : opts.compact ? 'grid list' : 'grid' });
           box.append(grid);
         }
-        grid.append(it.kind === 'short' ? shortCard(it) : it.kind === 'playlist' ? playlistCard(it) : videoCard(it, opts.compact));
+        grid.append(it.kind === 'short' ? shortCard(it) : it.kind === 'playlist' ? playlistCard(it) : videoCard(it, opts.compact, opts.list));
       }
       i++;
     }
@@ -265,12 +267,14 @@ async function feedView(ctx, title, path, opts) {
 const APPLE_HLS = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android|Edg\//.test(navigator.userAgent)
   && !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
 
-function attachStream(video, stream, { onLevels, onFatal } = {}) {
+function attachStream(video, stream, { onLevels, onFatal, onAudio, signal } = {}) {
   let hls = null;
   if (stream.type === 'hls' && !APPLE_HLS && window.Hls && Hls.isSupported()) {
     hls = new Hls({ maxBufferLength: 30, capLevelToPlayerSize: false });
     let recovered = 0;
     hls.on(Hls.Events.MANIFEST_PARSED, () => onLevels?.(heights()));
+    // More than one voice track (for example translations) only shows up when "original audio" is off.
+    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => onAudio?.(hls.audioTracks.map((t, i) => ({ i, name: t.name || t.lang || 'Track ' + (i + 1) })), hls.audioTrack));
     hls.on(Hls.Events.ERROR, (_e, d) => {
       if (!d.fatal) return;
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR && recovered++ < 2) hls.recoverMediaError();
@@ -281,7 +285,7 @@ function attachStream(video, stream, { onLevels, onFatal } = {}) {
   } else {
     // Apple devices play HLS by themselves; a plain file plays everywhere.
     video.src = stream.url;
-    video.addEventListener('error', () => onFatal?.('network'), { once: true });
+    video.addEventListener('error', () => onFatal?.('network'), { once: true, signal });
   }
   function heights() {
     return hls ? [...new Set(hls.levels.map((l) => l.height).filter(Boolean))].sort((a, b) => b - a) : [];
@@ -301,6 +305,7 @@ function attachStream(video, stream, { onLevels, onFatal } = {}) {
       if (best < 0) best = hls.levels.reduce((m, l, i) => (l.height < hls.levels[m].height ? i : m), 0);
       hls.currentLevel = best;
     },
+    setAudio(i) { if (hls) hls.audioTrack = i; },
     destroy() {
       if (hls) hls.destroy();
       else { video.removeAttribute('src'); video.load(); }
@@ -331,13 +336,34 @@ function linkify(text, onSeek) {
   return out;
 }
 
+// The player of the page being left. Going from one video to the next keeps the same player on the
+// page: a full-screen video stays full screen, and phones keep letting it play with sound.
+let carry = null;
+// The playlist that is being played through. It is kept while moving from video to video, because YouTube
+// builds a Mix afresh every time it is asked: asking again for each video would shuffle what comes next.
+let lastQueue = null;
+
 async function viewWatch(ctx, id, query) {
-  const video = h('video', { class: 'player', controls: true, playsinline: true, preload: 'auto' });
-  const stage = h('div', { class: 'stage' }, video, h('div', { class: 'stage-msg' }, spinner()));
+  const kept = carry?.root.isConnected ? carry : null;
+  carry = null;
+  const video = kept?.video || h('video', { class: 'player', controls: true, playsinline: true, preload: 'auto' });
+  const stage = kept?.stage || h('div', { class: 'stage' }, video, h('div', { class: 'stage-msg' }, spinner()));
   const info = h('div', { class: 'watch-info' }, spinner());
-  const main = h('div', { class: 'watch-main' }, stage, info);
   const aside = h('aside', { class: 'watch-side' });
-  view.replaceChildren(h('div', { class: 'watch' }, main, aside));
+  let root = kept?.root;
+  if (root) {
+    root.querySelector('.watch-info').replaceWith(info);
+    root.querySelector('.watch-side').replaceWith(aside);
+    stage.querySelector('.stage-msg').replaceChildren(spinner());
+  } else {
+    root = h('div', { class: 'watch' }, h('div', { class: 'watch-main' }, stage, info), aside);
+    view.replaceChildren(root);
+  }
+  // Everything this page listens for on the player stops when the page is left.
+  const gone = new AbortController();
+  const on = (name, fn, opts) => video.addEventListener(name, fn, { ...opts, signal: gone.signal });
+  const listId = /^[\w-]{2,64}$/.test(query.get('list') || '') ? query.get('list') : '';
+  const watchLink = (vid) => '#/watch/' + vid + (listId ? '?list=' + listId : '');
   if (TV) {
     // On a TV the video fills the screen and holds the remote: left and right jump, OK pauses,
     // down goes to the title, the buttons and the next videos.
@@ -356,6 +382,8 @@ async function viewWatch(ctx, id, query) {
   const speedSel = h('select', { class: 'pill', 'aria-label': 'Speed', title: 'Playback speed' },
     [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => h('option', { value: String(s), text: s === 1 ? 'Normal speed' : s + '×', selected: s === 1 })));
   speedSel.addEventListener('change', () => { video.playbackRate = Number(speedSel.value); });
+  const audioSel = h('select', { class: 'pill', 'aria-label': 'Audio track', title: 'Audio track', hidden: true });
+  audioSel.addEventListener('change', () => player?.setAudio(Number(audioSel.value)));
   qualitySel.addEventListener('change', () => {
     const want = Number(qualitySel.value);
     store.set('quality', want);
@@ -364,7 +392,12 @@ async function viewWatch(ctx, id, query) {
 
   const start = async (fresh, at) => {
     try {
+      // The computer app fetches its video engine the first time it is used; say so while that happens.
+      if (S.ytdlp?.engine === 'binary' && !S.ytdlp.version) {
+        stageMsg(h('div', { class: 'message' }, spinner(), h('p', { text: 'Getting the video engine (yt-dlp) ready. This happens once and can take a minute.' })));
+      }
       const stream = await api(`/api/stream/${id}${fresh ? '?fresh=1' : ''}`);
+      if (S.ytdlp && !S.ytdlp.version) api('/api/state').then((s) => { S = s; }).catch(() => {});
       if (!ctx.alive()) return;
       player?.destroy();
       player = attachStream(video, stream, {
@@ -377,25 +410,73 @@ async function viewWatch(ctx, id, query) {
             player.setHeight(pick);
           }
         },
+        onAudio(tracks, current) {
+          audioSel.hidden = tracks.length < 2;
+          audioSel.replaceChildren(...tracks.map((t) => h('option', { value: String(t.i), text: t.name, selected: t.i === current })));
+        },
+        signal: gone.signal,
         onFatal() {
           // Stream links expire; ask once for fresh ones and carry on where playback stopped.
           if (!retried) { retried = true; start(true, video.currentTime); } else stageMsg(message('Playback stopped', 'The stream could not be loaded. Reload the page to try again.'));
         },
       });
       const resume = at ?? (Number(query.get('t')) || (stream.live ? 0 : store.get('pos:' + id, 0)));
-      if (resume > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = resume; }, { once: true });
+      if (resume > 0) on('loadedmetadata', () => { video.currentTime = resume; }, { once: true });
       video.volume = store.get('volume', 1);
       stageMsg(null);
       video.play().catch(() => { /* the browser wants a tap first; the controls are there */ });
     } catch (e) {
-      if (ctx.alive()) stageMsg(message('This video cannot be played', e.message, e.code === 'bot' || e.code === 'login' ? h('a', { class: 'btn primary', href: '#/settings' }, 'Open Settings') : null));
+      if (ctx.alive()) stageMsg(message('This video cannot be played', e.message, ['bot', 'login', 'engine'].includes(e.code) ? h('a', { class: 'btn primary', href: '#/settings' }, 'Open Settings') : null));
     }
   };
   start(false);
   api('/api/sponsor/' + id).then((s) => { segments = s; }).catch(() => {});
 
+  // ---- playing from a playlist: the list beside the video, and on to the next one when this one ends ----
+  let queue = null;
+  let warmed = false;
+  const neighbour = (step) => {
+    if (!queue) return null;
+    const at = queue.items.findIndex((x) => x.id === id);
+    return queue.items[at < 0 ? (step > 0 ? 0 : -1) : at + step] || null;
+  };
+  const go = (step) => {
+    const to = neighbour(step);
+    if (to) location.hash = watchLink(to.id);
+    return !!to;
+  };
+  const showQueue = (q) => {
+    queue = lastQueue = q;
+    aside.querySelector('.queue')?.remove();
+    aside.prepend(queuePanel(q, id, watchLink, go));
+    const list = aside.querySelector('.queue-list');
+    const cur = list.querySelector('[aria-current]');
+    if (cur) list.scrollTop = cur.offsetTop - list.offsetTop - 60;
+  };
+  if (listId) {
+    const known = lastQueue?.id === listId ? lastQueue : null;
+    const at = known ? known.items.findIndex((x) => x.id === id) : -1;
+    if (at >= 0) showQueue(known);
+    // Ask YouTube when the list is new, and again at its last known video: a long playlist is handed
+    // out a stretch at a time, and a Mix has more to give.
+    if (at < 0 || at === known.items.length - 1) {
+      api(`/api/queue?list=${listId}&v=${id}`).then((q) => {
+        if (!ctx.alive()) return;
+        if (at >= 0 && q.endless) {
+          const have = new Set(known.items.map((x) => x.id));
+          q = { ...q, items: [...known.items, ...q.items.filter((x) => !have.has(x.id))] };
+        }
+        showQueue(q);
+      }).catch(() => { /* the video still plays without its list */ });
+    }
+  }
+  on('ended', () => {
+    store.set('pos:' + id, 0);
+    go(1);
+  });
+
   let lastSave = 0;
-  video.addEventListener('timeupdate', () => {
+  on('timeupdate', () => {
     const t = video.currentTime;
     for (const s of segments) {
       if (t >= s.start && t < s.end - 0.5 && !skipped.has(s.start)) {
@@ -409,12 +490,17 @@ async function viewWatch(ctx, id, query) {
       watchedSent = true;
       api(`/api/video/${id}/watched`, 'POST').catch(() => {});
     }
+    // Look up the next video's stream shortly before this one ends, so it starts without a wait.
+    if (!warmed && video.duration - t < 25 && neighbour(1)) {
+      warmed = true;
+      api('/api/stream/' + neighbour(1).id).catch(() => {});
+    }
     if (Date.now() - lastSave > 5000 && video.duration > 120) {
       lastSave = Date.now();
       store.set('pos:' + id, t > 10 && t < video.duration - 15 ? Math.floor(t) : 0);
     }
   });
-  video.addEventListener('volumechange', () => store.set('volume', video.muted ? 0 : video.volume));
+  on('volumechange', () => store.set('volume', video.muted ? 0 : video.volume));
 
   const toggle = () => { video.paused ? video.play().catch(() => {}) : video.pause(); };
   const jump = (by) => {
@@ -427,10 +513,13 @@ async function viewWatch(ctx, id, query) {
     else if (name === 'pause') video.pause();
     else if (name === 'forward') jump(10);
     else if (name === 'rewind') jump(-10);
+    else if (name === 'next') go(1);
+    else if (name === 'previous') go(-1);
   };
   const keys = (e) => {
     if (e.target.closest('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (e.shiftKey && (k === 'n' || k === 'p')) { if (go(k === 'n' ? 1 : -1)) e.preventDefault(); return; }
     const remoteOnVideo = TV && (document.activeElement === video || document.activeElement === document.body);
     if (remoteOnVideo && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); jump(k === 'arrowleft' ? -10 : 10); }
     else if (remoteOnVideo && k === 'enter') { e.preventDefault(); toggle(); }
@@ -445,23 +534,42 @@ async function viewWatch(ctx, id, query) {
     document.removeEventListener('keydown', keys);
     document.body.classList.remove('tv-watch');
     mediaKeys = null;
+    gone.abort();
     player?.destroy();
     document.title = 'SourTube';
+    carry = { root, stage, video };
   });
 
   try {
     const v = await api('/api/video/' + id);
     if (!ctx.alive()) return;
     document.title = v.title + ' · SourTube';
-    renderWatchInfo(info, v, { video, qualitySel, speedSel, ctx });
-    aside.replaceChildren();
+    renderWatchInfo(info, v, { video, qualitySel, speedSel, audioSel, ctx });
+    aside.querySelectorAll(':scope > :not(.queue)').forEach((x) => x.remove());
     feedList(aside, { items: v.related.filter((r) => r.kind !== 'short'), next: null }, ctx, { compact: true, emptyTitle: ' ' });
   } catch (e) {
     if (ctx.alive()) info.replaceChildren(errorBox(e));
   }
 }
 
-function renderWatchInfo(info, v, { video, qualitySel, speedSel, ctx }) {
+// The playlist beside a video: where you are in it, the videos around this one, and previous / next.
+function queuePanel(q, currentId, link, go) {
+  const at = q.items.findIndex((x) => x.id === currentId);
+  const where = q.endless ? 'Mix · keeps going' : at >= 0 && q.total ? `${at + 1} of ${q.total}` : q.total ? q.total + ' videos' : '';
+  const btn = (label, d, step) => h('button', { class: 'round', type: 'button', 'aria-label': label, title: label, disabled: !q.items[at < 0 ? (step > 0 ? 0 : -1) : at + step], onclick: () => go(step) }, icon(d));
+  return h('section', { class: 'queue', 'aria-label': 'Playlist' },
+    h('div', { class: 'queue-head' },
+      h('div', { class: 'grow' },
+        h('a', { class: 'title', href: '#/playlist/' + q.id, text: q.title || 'Playlist' }),
+        h('div', { class: 'meta', text: [q.channel, where].filter(Boolean).join(' · ') })),
+      btn('Previous video', ICONS.prev, -1), btn('Next video', ICONS.next, 1)),
+    h('div', { class: 'queue-list' }, q.items.map((it, i) => h('a', { class: 'queue-item', href: link(it.id), 'aria-current': it.id === currentId ? 'true' : null },
+      h('span', { class: 'queue-n', text: it.id === currentId ? '▶' : String(i + 1) }),
+      h('span', { class: 'thumb' }, it.thumb && img(it.thumb), it.duration && h('span', { class: 'badge', text: it.duration })),
+      h('span', { class: 'queue-text' }, h('span', { class: 'title', text: it.title }), h('span', { class: 'meta', text: it.channel?.name || '' }))))));
+}
+
+function renderWatchInfo(info, v, { video, qualitySel, speedSel, audioSel, ctx }) {
   const needSignIn = () => { if (!S.signedIn) { toast('Sign in under Settings to do that.'); return true; } return false; };
 
   const likeBtn = h('button', { class: 'pill', type: 'button', 'aria-pressed': String(v.liked) }, icon(ICONS.like), h('span', { text: v.likes || 'Like' }));
@@ -523,7 +631,7 @@ function renderWatchInfo(info, v, { video, qualitySel, speedSel, ctx }) {
         v.channel.avatar && h('a', { href: '#/channel/' + v.channel.id }, img(v.channel.avatar, 'avatar')),
         h('div', {}, channelLink(v.channel, 'owner-name'), h('div', { class: 'meta', text: v.channel.subs })),
         subBtn),
-      h('div', { class: 'actions' }, likeBtn, dislikeBtn, qualitySel, speedSel)),
+      h('div', { class: 'actions' }, likeBtn, dislikeBtn, audioSel, qualitySel, speedSel)),
     h('div', { class: 'desc-box' },
       h('div', { class: 'meta strong', text: [v.views, v.published].filter(Boolean).join(' · ') }),
       desc,
@@ -758,8 +866,12 @@ async function viewPlaylist(ctx, id) {
   try {
     const p = await api('/api/playlist/' + id);
     if (!ctx.alive()) return;
-    view.replaceChildren(h('h1', { class: 'page-title', text: p.title || 'Playlist' }), h('p', { class: 'meta', text: [p.channel, p.count].filter(Boolean).join(' · ') }));
-    feedList(view, p, ctx, { compact: true, emptyTitle: 'This playlist is empty' });
+    const first = p.items.find((x) => x.kind === 'video');
+    view.replaceChildren(
+      h('h1', { class: 'page-title', text: p.title || 'Playlist' }),
+      h('p', { class: 'meta', text: [p.channel, p.count].filter(Boolean).join(' · ') }),
+      first && h('p', {}, h('a', { class: 'btn primary', href: `#/watch/${first.id}?list=${id}` }, icon(ICONS.play), 'Play all')));
+    feedList(view, p, ctx, { compact: true, list: id, emptyTitle: 'This playlist is empty' });
   } catch (e) {
     if (ctx.alive()) view.replaceChildren(errorBox(e, () => route()));
   }
@@ -826,6 +938,28 @@ function viewSettings(ctx) {
     const region = h('input', { type: 'text', maxlength: '2', size: '4', value: S.settings.region || '', placeholder: 'US', 'aria-label': 'Country code' });
     region.addEventListener('change', async () => { try { S = await api('/api/settings', 'POST', { region: region.value }); toast('Saved'); } catch (e) { toast(e.message); } });
 
+    // The computer app, when it is its own server ("Use this computer"), can share itself with the
+    // other devices in the house.
+    const device = h('div', { class: 'device' },
+      changeServer && h('p', { class: 'meta', text: 'This app is connected to the SourTube server at ' + location.host + '.' }),
+      changeServer && h('button', { class: 'btn', type: 'button', text: 'Connect to a different server', onclick: changeServer }));
+    const paintDevice = (i) => {
+      if (!i?.builtin || !ctx.alive()) return;
+      const share = h('input', { type: 'checkbox', checked: i.share });
+      share.addEventListener('change', async () => {
+        share.disabled = true;
+        try { paintDevice(await shell.desktop.setShare(share.checked)); } catch (e) { toast(e.message); share.disabled = false; }
+      });
+      device.replaceChildren(
+        h('p', { class: 'meta', text: 'SourTube is running on this computer. Videos go from YouTube straight to the screen; nothing is saved.' }),
+        h('label', { class: 'setting' }, share, h('span', {}, h('strong', { text: 'Let my other devices use this computer' }), h('span', { class: 'meta', text: 'Phones, tablets and TVs on your home network can then use this computer as their SourTube server, while it is on with SourTube open. Your computer may ask you to allow network access.' }))),
+        i.share && (i.addresses.length
+          ? h('p', {}, 'In the SourTube app on the other device (or in its browser), type this address: ', i.addresses.flatMap((a, n) => [n ? ' or ' : '', h('strong', { text: a })]))
+          : h('p', { class: 'meta warn', text: 'This computer does not seem to be on a network right now.' })),
+        h('button', { class: 'btn', type: 'button', text: 'Use a SourTube server instead', onclick: changeServer }));
+    };
+    shell.desktop?.info?.().then(paintDevice).catch(() => {});
+
     const tvBox = h('input', { type: 'checkbox', checked: TV });
     tvBox.addEventListener('change', () => { store.set('tv', tvBox.checked); location.reload(); });
 
@@ -855,9 +989,10 @@ function viewSettings(ctx) {
               h('li', { text: 'Close the private window without signing out, so the browser does not replace the session.' }),
               h('li', { text: 'Paste the cookies below, or choose the file.' })),
             cookies, h('div', { class: 'row' }, file, save), status,
-            h('p', { class: 'meta', text: 'These cookies give full access to your Google account. They are stored only in this app’s data folder on your Umbrel and are sent only to YouTube. Using an unofficial app is against YouTube’s terms and could get an account restricted, so a second account is the cautious choice.' }))),
+            h('p', { class: 'meta', text: 'These cookies give full access to your Google account. They are stored only in SourTube’s data folder on your own server (your Umbrel, or this computer when it runs SourTube by itself) and are sent only to YouTube. Using an unofficial app is against YouTube’s terms and could get an account restricted, so a second account is the cautious choice.' }))),
       h('section', { class: 'panel' },
         h('h2', { text: 'Playback' }),
+        toggle('originalAudio', 'Always play the original audio', 'Many videos now carry AI-translated voice tracks, and YouTube likes to pick one for you. With this on, you always hear the voice the video was made with. Turn it off to choose a track yourself under the video.'),
         toggle('sponsorBlock', 'Skip sponsor reads', 'Jumps over paid promotions inside videos, using the community SponsorBlock list.'),
         toggle('history', 'Keep my YouTube history', 'Tells YouTube what you watched (when signed in), so its history and recommendations keep working.'),
         h('label', { class: 'setting col' }, h('span', {}, h('strong', { text: 'Use my account to load videos' }), h('span', { class: 'meta', text: 'Most videos play without your account. Age-restricted and members-only videos need it.' })), cookieMode),
@@ -866,16 +1001,17 @@ function viewSettings(ctx) {
         h('h2', { text: 'Video engine' }),
         h('p', { class: 'meta', text: `yt-dlp ${y.version || 'not found'}${y.latest ? ' · newest is ' + y.latest : ''}${y.checkedAt ? ' · checked ' + new Date(y.checkedAt).toLocaleString() : ''}` }),
         y.lastError && h('p', { class: 'meta warn', text: y.lastError }),
-        h('p', { class: 'meta', text: 'YouTube changes often. The app updates yt-dlp by itself twice a day; use this if videos suddenly stop playing.' }),
+        h('p', { class: 'meta', text: 'yt-dlp is the program that finds the video streams. YouTube changes often, so SourTube updates it by itself twice a day; use this if videos suddenly stop playing.' }),
         upd),
       h('section', { class: 'panel' },
         h('h2', { text: 'This device' }),
         h('label', { class: 'setting' }, tvBox, h('span', {}, h('strong', { text: 'TV remote mode' }), h('span', { class: 'meta', text: 'Move around with the arrow buttons and OK of a remote, and play videos across the whole screen. It turns on by itself in the TV app.' }))),
-        changeServer && h('p', { class: 'meta', text: 'This app is connected to the SourTube server at ' + location.host + '.' }),
-        changeServer && h('button', { class: 'btn', type: 'button', text: 'Connect to a different server', onclick: changeServer })),
+        device),
       h('p', { class: 'meta center', text: 'SourTube ' + S.version + ' · not affiliated with YouTube or Google' })));
   };
   paint();
+  // The engine's state changes by itself (an update, the first download): show what is true now.
+  api('/api/state').then((s) => { if (ctx.alive() && JSON.stringify(s.ytdlp) !== JSON.stringify(S.ytdlp)) { S = s; paint(); } else S = s; }).catch(() => {});
 }
 
 // ---------- routing ----------
